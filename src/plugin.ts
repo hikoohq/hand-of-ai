@@ -1,0 +1,308 @@
+import { isVortexError, registerErrorRefs, type BuiltinMcpListResult, type PluginModule } from "@hikoo-core/ai-law-contracts";
+import { resolveHikooHome } from "@hikoo-core/ai-scroll-spec";
+import { nonEmptyStringSchema, hikooIdSchema, z } from "@hikoo-core/ai-tide-core";
+import { definePlugin, rpcMethod } from "@hikoo-core/ai-tide-core/plugin";
+import { COLLECTIONS, PLUGIN_MANIFEST, type ResolveLayer, type ToolRef } from "./contract.js";
+import { PLUGIN_ERROR_REGISTRY } from "./error-registry.js";
+import { ConsumersDirectory } from "./consumers.js";
+import { OpenLibrary } from "./library.js";
+
+registerErrorRefs(PLUGIN_ERROR_REGISTRY);
+
+const leafCollectionSchema = z.enum([COLLECTIONS.SKILLS, COLLECTIONS.MCP]);
+const resourceCollectionSchema = z.enum([COLLECTIONS.SKILLS, COLLECTIONS.MCP, COLLECTIONS.COMBINATIONS]);
+const listCollectionSchema = z.enum([COLLECTIONS.SKILLS, COLLECTIONS.MCP, COLLECTIONS.COMBINATIONS, COLLECTIONS.TOOLS]);
+
+const toolRefSchema = z.object({
+  collection: resourceCollectionSchema,
+  id: hikooIdSchema,
+  version: z.string().optional(),
+});
+
+const listItemsSchema = z.object({
+  collection: listCollectionSchema,
+  tagIds: z.array(nonEmptyStringSchema).optional(),
+  cursor: z.union([z.string(), z.number()]).nullish(),
+  limit: z.union([z.string(), z.number()]).optional(),
+});
+
+const getItemSchema = z.object({
+  collection: leafCollectionSchema,
+  id: hikooIdSchema,
+});
+
+const listCombosSchema = z.object({
+  tagIds: z.array(nonEmptyStringSchema).optional(),
+});
+
+const idVersionSchema = z.object({
+  id: hikooIdSchema,
+  version: z.string().optional(),
+});
+
+const idOnlySchema = z.object({ id: hikooIdSchema });
+const marketExportAccess = { kind: "plugin", allowPrivileges: ["market", "evaluation"] } as const;
+const marketApplyAccess = { kind: "plugin", allowPrivileges: ["market"] } as const;
+const marketId = z.strictObject({ id: hikooIdSchema });
+const marketRevision = marketId.extend({ expectedRevision: z.string().regex(/^[0-9a-f]{64}$/).nullable() });
+const marketSkillApply = marketRevision.extend({
+  document: z.strictObject({ files: z.record(z.string(), z.strictObject({
+    contentBase64: z.string(), mode: z.enum(["100644", "100755"]),
+  })) }),
+  metadata: z.strictObject({ name: z.string().optional(), description: z.string().optional(), targetId: hikooIdSchema.optional() }).optional(),
+});
+const marketMcpApply = marketRevision.extend({
+  document: z.record(z.string(), z.unknown()), workspace: nonEmptyStringSchema.optional(),
+});
+const mcpSecretSchema = idOnlySchema.extend({ key: nonEmptyStringSchema });
+const mcpHarnessSchema = idOnlySchema.extend({ harnessId: hikooIdSchema });
+
+const resolveSchema = z.object({
+  layers: z.array(
+    z.object({
+      label: z.string(),
+      refs: z.array(toolRefSchema),
+    }),
+  ),
+});
+
+const userTagsSchema = z.array(nonEmptyStringSchema).max(32).optional();
+
+const skillSaveSchema = z.object({
+  id: hikooIdSchema.optional(),
+  source: z.enum(["directory", "content"]).optional(),
+  path: nonEmptyStringSchema.optional(),
+  name: z.string().optional(),
+  targetId: hikooIdSchema.optional(),
+  userTags: userTagsSchema,
+  description: z.string().optional(),
+  content: z.string().optional(),
+  files: z.record(z.string(), z.string()).optional(),
+});
+
+const mcpSaveSchema = z.object({
+  id: hikooIdSchema.optional(),
+  name: nonEmptyStringSchema,
+  targetId: hikooIdSchema.optional(),
+  userTags: userTagsSchema,
+  transport: z.enum(["stdio", "http", "sse"]),
+  command: z.string().optional(),
+  args: z.array(z.string()).optional(),
+  cwd: z.string().optional(),
+  url: z.string().optional(),
+  env: z.array(z.string()).optional(),
+  headers: z.array(z.string()).optional(),
+  secretValues: z.record(nonEmptyStringSchema, nonEmptyStringSchema).optional(),
+});
+
+const comboSaveSchema = z.object({
+  id: hikooIdSchema.optional(),
+  expectedRevision: z.string().optional(),
+  name: nonEmptyStringSchema,
+  userTags: userTagsSchema,
+  description: z.string().optional(),
+  items: z.array(toolRefSchema),
+});
+
+const tagsSaveSchema = z.object({
+  collection: resourceCollectionSchema,
+  id: hikooIdSchema,
+  tags: z.array(nonEmptyStringSchema),
+});
+
+export function createHandOfAiPlugin(): PluginModule {
+  return definePlugin(PLUGIN_MANIFEST, (context, kit) => {
+    const lib = new OpenLibrary(resolveHikooHome(context.homeDir), context.host);
+    const consumers = new ConsumersDirectory(lib.home, (layers, resources) => lib.resolve(layers, resources));
+    const callCore = <T = unknown>(method: string, params: Record<string, unknown>) =>
+      context.host.callCapability<T>("hikoo.core", method, params, { pluginId: "vortex.core" });
+
+    return {
+      methods: kit.rpc({
+        "tooling.items.list": rpcMethod({
+          access: "public",
+          input: listItemsSchema,
+          handler: (p) => lib.list(p),
+        }),
+        "tooling.items.get": rpcMethod({
+          access: "public",
+          input: getItemSchema,
+          handler: (p) => lib.detail(p),
+        }),
+        "tooling.combinations.list": rpcMethod({
+          access: "public",
+          input: listCombosSchema,
+          handler: (p) => lib.listCombinations(p),
+        }),
+        "tooling.combinations.get": rpcMethod({
+          access: "public",
+          input: idVersionSchema,
+          handler: (p) => lib.getCombination(p),
+        }),
+        "tooling.resolve": rpcMethod({
+          access: "public",
+          input: resolveSchema,
+          handler: (p) => lib.resolve(p.layers as ResolveLayer[]),
+        }),
+        "tooling.consumers.targets": rpcMethod({
+          access: "public",
+          handler: () => consumers.listTargets(),
+        }),
+        "tooling.consumers.layers": rpcMethod({
+          access: "public",
+          input: z.object({ routeId: nonEmptyStringSchema }),
+          handler: (p) => consumers.readLayers(p.routeId),
+        }),
+        "tooling.consumers.find": rpcMethod({
+          access: "public",
+          input: z.object({ ref: toolRefSchema }),
+          handler: (p) => consumers.findUsers(p.ref as ToolRef),
+        }),
+        "ui.skills.inspect": rpcMethod({
+          access: "ownUi",
+          serialize: true,
+          input: z.object({ path: nonEmptyStringSchema }),
+          handler: (p) => lib.inspect(p.path),
+        }),
+        "ui.skills.get": rpcMethod({
+          access: "ownUi",
+          serialize: true,
+          input: idVersionSchema,
+          handler: (p) => lib.getSkill(p),
+        }),
+        "ui.skills.import": rpcMethod({
+          access: "ownUi",
+          serialize: true,
+          input: skillSaveSchema,
+          handler: (p) => lib.saveSkill(p),
+        }),
+        "ui.skills.update": rpcMethod({
+          access: "ownUi",
+          serialize: true,
+          input: skillSaveSchema.extend({ id: hikooIdSchema }),
+          handler: (p) => lib.saveSkill(p, true),
+        }),
+        "ui.skills.delete": rpcMethod({
+          access: "ownUi",
+          serialize: true,
+          input: idOnlySchema,
+          handler: (p) => lib.remove("skill", p.id),
+        }),
+        "ui.mcp.get": rpcMethod({
+          access: "ownUi",
+          serialize: true,
+          input: idOnlySchema,
+          handler: (p) => lib.getMcp(p),
+        }),
+        "ui.mcp.builtin.list": rpcMethod({
+          access: "ownUi",
+          handler: () => callCore<BuiltinMcpListResult>("hostMcp.builtin.list", {}).catch(() => ({ items: [] })),
+        }),
+        "ui.mcp.save": rpcMethod({
+          access: "ownUi",
+          serialize: true,
+          input: z.union([z.object({ id: hikooIdSchema, document: z.unknown() }), mcpSaveSchema]),
+          handler: (p) => "document" in p ? lib.importMcp(p.id, p.document) : lib.saveMcp(p),
+        }),
+        "ui.mcp.delete": rpcMethod({
+          access: "ownUi",
+          serialize: true,
+          input: idOnlySchema,
+          handler: (p) => lib.remove("mcp", p.id),
+        }),
+        "ui.mcp.secrets.set": rpcMethod({
+          access: "ownUi",
+          serialize: true,
+          input: mcpSecretSchema.extend({ value: nonEmptyStringSchema }),
+          handler: (p) => callCore("mcp.secrets.set", { mcpId: p.id, key: p.key, value: p.value }),
+        }),
+        "ui.mcp.secrets.delete": rpcMethod({
+          access: "ownUi",
+          serialize: true,
+          input: mcpSecretSchema,
+          handler: (p) => callCore("mcp.secrets.delete", { mcpId: p.id, key: p.key }),
+        }),
+        "ui.mcp.secrets.read": rpcMethod({
+          access: "ownUi",
+          serialize: true,
+          input: mcpSecretSchema,
+          handler: async (p) => {
+            const address = { mcpId: p.id, key: p.key };
+            try {
+              const { value } = await callCore<{ value: string }>("mcp.secrets.read", address);
+              return { ...address, configured: true, value };
+            } catch (error) {
+              if (!isVortexError(error) || error.code !== "FAILED_PRECONDITION") throw error;
+              return { ...address, configured: false, value: null };
+            }
+          },
+        }),
+        "ui.mcp.harnesses": rpcMethod({
+          access: "ownUi",
+          handler: () => callCore("harnesses.list", {}),
+        }),
+        "ui.mcp.preview": rpcMethod({
+          access: "ownUi",
+          input: mcpHarnessSchema,
+          handler: (p) => callCore("mcp.preview", { mcpId: p.id, harnessId: p.harnessId }),
+        }),
+        "ui.mcp.confirm": rpcMethod({
+          access: "ownUi",
+          serialize: true,
+          input: mcpHarnessSchema.extend({
+            digest: nonEmptyStringSchema,
+            values: z.record(z.string(), z.string()).optional(),
+          }),
+          handler: (p) => callCore("mcp.confirm", {
+            mcpId: p.id, harnessId: p.harnessId, digest: p.digest, ...(p.values ? { values: p.values } : {}),
+          }),
+        }),
+        "ui.mcp.check": rpcMethod({
+          access: "ownUi",
+          serialize: true,
+          input: mcpHarnessSchema,
+          handler: (p) => callCore("mcp.check", { mcpId: p.id, harnessId: p.harnessId }),
+        }),
+        "ui.combinations.save": rpcMethod({
+          access: "ownUi",
+          serialize: true,
+          input: comboSaveSchema,
+          handler: (p) => lib.saveCombination(p),
+        }),
+        "ui.combinations.delete": rpcMethod({
+          access: "ownUi",
+          serialize: true,
+          input: idOnlySchema,
+          handler: (p) => lib.remove("combination", p.id),
+        }),
+        "ui.tags.save": rpcMethod({
+          access: "ownUi",
+          serialize: true,
+          input: tagsSaveSchema,
+          handler: (p) => lib.saveUserTags(p),
+        }),
+        "ui.userTags.save": rpcMethod({
+          access: "ownUi",
+          serialize: true,
+          input: tagsSaveSchema,
+          handler: (p) => lib.saveUserTags(p),
+        }),
+        "market.skills.export": rpcMethod({
+          access: marketExportAccess, serialize: true, input: marketId, handler: ({ id }) => lib.marketExportSkill(id),
+        }),
+        "market.skills.apply": rpcMethod({
+          access: marketApplyAccess, serialize: true, input: marketSkillApply, handler: p => lib.marketApplySkill(p),
+        }),
+        "market.mcps.export": rpcMethod({
+          access: marketExportAccess, input: marketId, handler: ({ id }) => lib.marketExportMcp(id),
+        }),
+        "market.mcps.apply": rpcMethod({
+          access: marketApplyAccess, serialize: true, input: marketMcpApply, handler: p => lib.marketApplyMcp(p),
+        }),
+      }),
+    };
+  });
+}
+
+export const handOfAiPlugin = createHandOfAiPlugin();
+export default handOfAiPlugin;

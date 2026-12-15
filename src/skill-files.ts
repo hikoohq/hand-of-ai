@@ -1,0 +1,106 @@
+import { chmod, copyFile, cp, mkdir, mkdtemp, readFile, readdir, realpath, rm, stat, writeFile } from "node:fs/promises";
+import { dirname, join, relative, sep } from "node:path";
+import { invalidArgument } from "@hikoo-core/ai-law-contracts";
+import { marketPathParts, putSkill, SKILL_FRONTMATTER_MAX_ALIASES, splitFrontmatter, type Document, type Skill } from "@hikoo-core/ai-scroll-spec";
+import { isPathWithin } from "@hikoo-core/ai-tide-core";
+
+const excluded = new Set([".git", ".DS_Store", "node_modules", "__pycache__"]);
+const skipped = (name: string) => excluded.has(name) || (name.startsWith(".") && name.endsWith(".tmp"));
+export const skillMarketExclusions = [".hikoo-*", ".DS_Store", ".git", ".env*"] as const;
+const marketPrivate = (name: string) => {
+  const lower = name.toLowerCase();
+  return lower === ".git" || lower === ".ds_store" || lower.startsWith(".hikoo-") || lower.startsWith(".env");
+};
+
+async function skillFiles(root: string, skip = skipped) {
+  const files: { name: string; path: string; mode: number }[] = [];
+  async function visit(name: string, parents: string[]): Promise<void> {
+    const path = await realpath(join(root, name));
+    if (!isPathWithin(root, path)) {
+      throw invalidArgument(
+        `Skill 导入失败，文件「${name}」链接到了 Skill 目录之外。请移除该快捷方式/软链接，或把真实文件放进目录后重试。`,
+        { code: "SKILL_SYMLINK_ESCAPE", name },
+      );
+    }
+    if (relative(root, path).split(sep).some(skip)) return;
+    const info = await stat(path);
+    if (info.isFile()) {
+      files.push({ name, path, mode: info.mode & 0o100 ? 0o700 : 0o600 });
+      return;
+    }
+    if (!info.isDirectory() || parents.includes(path)) throw invalidArgument("Unsupported or cyclic skill entry: " + name);
+    for (const child of await readdir(path)) {
+      if (!skip(child)) await visit(name ? name + "/" + child : child, [...parents, path]);
+    }
+  }
+  await visit("", []);
+  return files;
+}
+
+export type MarketSkillFiles = Record<string, { contentBase64: string; mode: "100644" | "100755" }>;
+
+export async function readMarketSkillFiles(skill: Skill): Promise<MarketSkillFiles> {
+  const entries = await skillFiles(skill.root, name => skipped(name) || marketPrivate(name));
+  return Object.fromEntries(await Promise.all(entries.map(async ({ name, path, mode }) => [name, {
+    contentBase64: (await readFile(path)).toString("base64"), mode: mode === 0o700 ? "100755" : "100644",
+  } as const])));
+}
+
+async function preserveLocalSkillFiles(root: string, stage: string, isRoot = true) {
+  for (const entry of await readdir(root, { withFileTypes: true })) {
+    if (isRoot && entry.name === ".hikoo-skill.json") continue;
+    const from = join(root, entry.name), to = join(stage, entry.name);
+    if (marketPrivate(entry.name)) {
+      await mkdir(stage, { recursive: true, mode: 0o700 });
+      await cp(from, to, { recursive: true, verbatimSymlinks: true, force: false, errorOnExist: true });
+    } else if (entry.isDirectory() && !skipped(entry.name)) {
+      await preserveLocalSkillFiles(from, to, false);
+    }
+  }
+}
+
+export async function putMarketSkill(home: string, id: string, files: MarketSkillFiles, metadata: Document, current?: Skill) {
+  const decoded = Object.fromEntries(Object.entries(files).flatMap(([name, { contentBase64, mode }]) => {
+    const parts = marketPathParts(name);
+    if (parts.some(marketPrivate)) return [];
+    if (parts.some(skipped)) throw invalidArgument("Invalid market Skill file: " + name);
+    const bytes = Buffer.from(contentBase64, "base64");
+    if (bytes.toString("base64") !== contentBase64) throw invalidArgument("Invalid base64 for Skill file: " + name);
+    return [[name, { bytes, executable: mode === "100755" }] as const];
+  }));
+  if (!Object.hasOwn(decoded, "SKILL.md")) throw invalidArgument("Missing SKILL.md.");
+  let markdown: string;
+  try { markdown = new TextDecoder("utf-8", { fatal: true }).decode(decoded["SKILL.md"].bytes); }
+  catch { throw invalidArgument("SKILL.md must be valid UTF-8."); }
+  const front = splitFrontmatter(markdown, { strict: true, label: "SKILL.md", maxAliasCount: SKILL_FRONTMATTER_MAX_ALIASES });
+  if (typeof front?.data.name !== "string" || !front.data.name.trim() ||
+      typeof front.data.description !== "string" || !front.data.description.trim()) {
+    throw invalidArgument("SKILL.md frontmatter requires a name and description.");
+  }
+  return putSkill(home, id, { files: decoded }, metadata, current !== undefined,
+    current && (stage => preserveLocalSkillFiles(current.root, stage)));
+}
+
+export async function putSkillEdits(
+  home: string, skill: Skill, patch: Document, files: Record<string, string>,
+) {
+  const stage = await mkdtemp(join(home, ".hikoo-skill-edit-"));
+  try {
+    for (const { name, path, mode } of await skillFiles(skill.root)) {
+      const target = join(stage, name);
+      await mkdir(dirname(target), { recursive: true, mode: 0o700 });
+      await copyFile(path, target);
+      await chmod(target, mode);
+    }
+    for (const [name, content] of Object.entries(files)) {
+      const parts = marketPathParts(name);
+      if (parts.some(skipped)) throw invalidArgument("Invalid skill file: " + name);
+      const target = join(stage, ...parts);
+      await mkdir(dirname(target), { recursive: true, mode: 0o700 });
+      await writeFile(target, content, { mode: 0o600 });
+    }
+    return await putSkill(home, skill.id, { directory: stage }, patch, true);
+  } finally {
+    await rm(stage, { recursive: true, force: true }).catch(() => undefined);
+  }
+}

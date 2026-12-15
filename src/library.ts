@@ -1,0 +1,658 @@
+import { randomUUID } from "node:crypto";
+import { realpath, stat } from "node:fs/promises";
+import { homedir } from "node:os";
+import { basename, isAbsolute, join } from "node:path";
+import { conflict, failedPrecondition, invalidArgument, isVortexError, MARKET_MARKER, type PluginHostBridge } from "@hikoo-core/ai-law-contracts";
+import {
+  checkId,
+  configDigest,
+  inspectSkill,
+  normalizeUserTags,
+  object,
+  parseJson,
+  putSkill,
+  readCatalog,
+  readHarnessNativeLinks,
+  readLenientTags,
+  readMarketAdoptedIds,
+  readMcpHarnessSource,
+  readResource,
+  readSkill,
+  removeResource,
+  resolveTools,
+  SKILL_FRONTMATTER_MAX_ALIASES,
+  skillContent,
+  splitFrontmatter,
+  stripPrivateMarketFields,
+  string,
+  writeResource,
+  type Binding,
+  type Combination,
+  type Document,
+  type Kind,
+  type MarketAdoptedIdSets,
+  type Mcp,
+  type Resource,
+  type Selection,
+  type Skill,
+} from "@hikoo-core/ai-scroll-spec";
+import {
+  COLLECTIONS,
+  type ResolveLayer,
+  type ResolveResult,
+  type ToolRef,
+} from "./contract.js";
+import { putMarketSkill, putSkillEdits, readMarketSkillFiles, skillMarketExclusions, type MarketSkillFiles } from "./skill-files.js";
+import { UserTagsClient } from "./user-tags-client.js";
+
+const kinds = {
+  [COLLECTIONS.SKILLS]: "skill",
+  [COLLECTIONS.MCP]: "mcp",
+  [COLLECTIONS.COMBINATIONS]: "combination",
+} as const;
+function kind(value: unknown) {
+  if (typeof value !== "string" || !Object.hasOwn(kinds, value))
+    throw invalidArgument("Unknown resource collection.");
+  return kinds[value as keyof typeof kinds];
+}
+function toId(input: unknown, name: string) {
+  if (input !== undefined) return checkId(input);
+  const slug = name
+    .normalize("NFKD")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-|-$/g, "")
+    .slice(0, 63);
+  try {
+    return checkId(slug);
+  } catch {
+    return "tool-" + randomUUID().slice(0, 8);
+  }
+}
+type Tool = Skill | Mcp | Combination;
+type NativeLinks = Awaited<ReturnType<typeof readHarnessNativeLinks>>;
+
+const privateTagFields = { tags: undefined, userTags: undefined, localCategories: undefined, category: undefined };
+
+function importedSkillTags(meta: Document, markdown: string): string[] | undefined {
+  if (meta[MARKET_MARKER]) return;
+  let front: Document = {};
+  try {
+    front = splitFrontmatter(markdown, {
+      strict: true, maxAliasCount: SKILL_FRONTMATTER_MAX_ALIASES, stringScalars: true,
+    })?.data ?? {};
+  } catch { /* An invalid frontmatter does not supply import tags. */ }
+  const docs = [meta, front];
+  const tags = docs.flatMap(doc => [...readLenientTags(doc.tags), ...readLenientTags(doc.userTags)]);
+  const categories = docs.flatMap(doc => {
+    const value = doc.categories;
+    const explicit = Object.hasOwn(doc, "categories") && (Array.isArray(value) || value == null || value === "");
+    return [...readLenientTags(explicit ? value : [doc.category]), ...readLenientTags(doc.localCategories)];
+  }).filter(category => category !== "__uncategorized__");
+  if (!tags.length && !categories.length) return;
+  try { return normalizeUserTags([...tags, ...categories]); }
+  catch { /* Historical labels outside the write limits do not block import. */ }
+}
+
+function harnessSourceFor(resource: Skill | Mcp, links: NativeLinks) {
+  const sources = resource.kind === "skill" ? links.skills : links.mcps;
+  const linked = Object.hasOwn(sources, resource.id) ? sources[resource.id] : undefined;
+  return resource.kind === "skill" ? linked : readMcpHarnessSource(resource.document) ?? linked;
+}
+
+function marketFields(resource: Tool, adopted?: MarketAdoptedIdSets) {
+  const fromAdopted = adopted
+    ? (resource.kind === "skill" ? adopted.skill.has(resource.id) : resource.kind === "mcp" ? adopted.mcp.has(resource.id) : false)
+    : false;
+  const fromMarket = Boolean(resource.document[MARKET_MARKER]) || fromAdopted;
+  return {
+    fromMarket, marketCategories: fromMarket ? resource.categories ?? [] : [],
+  };
+}
+
+function facets(items: Array<{ userTags: string[] }>) {
+  const availableUserTags = [...new Set(items.flatMap((item) => item.userTags))].sort();
+  return { availableUserTags, availableTags: availableUserTags.map((name) => ({ id: name, name })) };
+}
+
+function tagNames(input: unknown) {
+  if (!Array.isArray(input) || input.some((x) => typeof x !== "string" || !x.trim()))
+    throw invalidArgument("Expected tag names.");
+  return [...new Set(input as string[])];
+}
+function keys(input: unknown, id: string) {
+  if (!Array.isArray(input ?? [])) throw invalidArgument("Expected credential key names.");
+  return Object.fromEntries(
+    ((input ?? []) as unknown[]).map((row) => {
+      if (typeof row !== "string") throw invalidArgument("Enter credential values in Hikoo.");
+      return [row, { $secret: "mcp/" + id + "/" + row }];
+    }),
+  );
+}
+function mcpBindings(config: Mcp["config"]) {
+  return config.type === "stdio" ? config.env : config.headers;
+}
+function secretKeys(record: Record<string, Binding>) {
+  return Object.entries(record).flatMap(([key, value]) => typeof value === "string" ? [] : [key]);
+}
+function normalizeMcpCwd(value: unknown): string | undefined {
+  if (value === undefined || value === null) return undefined;
+  if (typeof value !== "string") throw invalidArgument("工作目录必须是路径文本。");
+  const trimmed = value.trim();
+  if (!trimmed) return undefined;
+  const expanded = trimmed === "~"
+    ? homedir()
+    : trimmed.startsWith("~/")
+      ? join(homedir(), trimmed.slice(2))
+      : trimmed;
+  if (!isAbsolute(expanded)) {
+    throw invalidArgument("工作目录必须是绝对路径（例如 /path/to/dir 或 ~/path/to/dir）。", { code: "INVALID_MCP_CWD" });
+  }
+  return expanded;
+}
+
+const mcpMarketExclusions = ["targetId"] as const;
+
+function portableMcp(document: Document) {
+  const { targetId: _targetId, "x-hikoo-harness-source": _source, ...portable } = document;
+  return stripPrivateMarketFields(portable);
+}
+
+async function bindMarketMcp(raw: Document, id: string, workspace?: string) {
+  const document = { ...raw };
+  const marker = "${WORKSPACE_DIR}";
+  const paths = [document.cwd, ...(Array.isArray(document.args) ? document.args : [])];
+  if (paths.some(value => typeof value === "string" && value.includes(marker))) {
+    if (!workspace || !isAbsolute(workspace)) throw invalidArgument("Select a workspace directory for this MCP.");
+    const root = await realpath(workspace).catch(() => undefined);
+    if (!root || !(await stat(root)).isDirectory()) throw invalidArgument("The MCP workspace directory is unavailable.");
+    const bind = (value: unknown) => typeof value === "string" ? value.replaceAll(marker, root) : value;
+    if (Array.isArray(document.args)) document.args = document.args.map(bind);
+    if (document.cwd !== undefined) document.cwd = bind(document.cwd);
+  }
+  for (const field of ["env", "headers"] as const) {
+    if (document[field] === undefined) continue;
+    document[field] = Object.fromEntries(Object.entries(object(document[field], field)).map(([key, value]) => [key,
+      value && typeof value === "object" && "$secret" in value && Object.keys(value).length === 1 && typeof value.$secret === "string"
+        ? { $secret: `mcp/${id}/${key}` } : value,
+    ]));
+  }
+  return portableMcp(document);
+}
+function combination(c: Combination, userTags: string[]) {
+  return {
+    id: c.id,
+    name: c.name,
+    description: c.description,
+    ...marketFields(c),
+    userTags,
+    tags: userTags,
+    revision: configDigest(c.document),
+    items: c.items.map((r) => ({
+      collection: r.kind === "skill" ? COLLECTIONS.SKILLS : COLLECTIONS.MCP,
+      id: r.id,
+      version: r.version,
+    })),
+  };
+}
+function item(r: Skill | Mcp, userTags: string[], links: NativeLinks, adopted?: MarketAdoptedIdSets) {
+  const fields = [
+    { id: "targetId", value: r.targetId },
+    { id: "digest", value: r.digest },
+  ];
+  if (r.kind === "mcp") {
+    const config = r.config;
+    const record = mcpBindings(config);
+    const endpoint = config.type === "stdio"
+      ? [config.command, ...config.args].filter(Boolean).join(" ")
+      : config.url;
+    fields.push(
+      { id: "transport", value: config.type },
+      { id: "endpoint", value: endpoint },
+      { id: "bindingCount", value: String(Object.keys(record).length) },
+      { id: "secretCount", value: String(secretKeys(record).length) },
+    );
+  } else {
+    if (r.description) fields.push({ id: "description", value: r.description });
+    if (r.warnings.length) fields.push({ id: "warnings", value: String(r.warnings.length) });
+  }
+  return {
+    id: r.id,
+    title: r.name,
+    group: null,
+    ...marketFields(r, adopted),
+    harnessSource: harnessSourceFor(r, links),
+    userTags,
+    tags: userTags.map((name) => ({ id: name, name })),
+    fields,
+  };
+}
+export class OpenLibrary {
+  private readonly userTags: UserTagsClient;
+
+  constructor(
+    readonly home: string,
+    private readonly host: PluginHostBridge,
+  ) { this.userTags = new UserTagsClient(host); }
+
+  private async rollbackCreate(kind: Tool["kind"], id: string) {
+    const remove = async () => kind === "mcp"
+      ? this.host.callCapability("hikoo.core", "mcp.remove", { mcpId: id }, { pluginId: "vortex.core" })
+      : removeResource(this.home, kind, id);
+    await Promise.allSettled([remove(), this.userTags.remove(kind, id)]);
+  }
+
+  async list(p: Document) {
+    const ks: Kind[] = p.collection === COLLECTIONS.TOOLS ? ["skill", "mcp"] : [kind(p.collection)];
+    const [{ resources, errors }, userTags, links, adopted] = await Promise.all([
+      readCatalog(this.home, ks), this.userTags.list(), readHarnessNativeLinks(this.home), readMarketAdoptedIds(this.home),
+    ]);
+    const tools = resources.filter((r): r is Skill | Mcp => r.kind === "skill" || r.kind === "mcp");
+    const all = tools.map((r) => item(r, this.userTags.forResource(r, userTags), links, adopted));
+    const tags = p.tagIds === undefined ? [] : tagNames(p.tagIds);
+    const filtered = all.filter((r) => tags.every((tag) => r.userTags.includes(tag)));
+    const start = Number(p.cursor ?? 0),
+      limit = Math.min(200, Math.max(1, Number(p.limit ?? 100)));
+    if (!Number.isSafeInteger(start) || start < 0 || !Number.isSafeInteger(limit))
+      throw invalidArgument("Invalid page.");
+    return {
+      collection: p.collection,
+      items: filtered.slice(start, start + limit),
+      ...facets(all),
+      nextCursor: start + limit < filtered.length ? String(start + limit) : null,
+      errors,
+    };
+  }
+  async detail(p: Document) {
+    const r = await readResource(this.home, kind(p.collection), checkId(p.id));
+    if (r.kind !== "skill" && r.kind !== "mcp") throw invalidArgument("Expected Skill or MCP.");
+    const [tags, links, adopted] = await Promise.all([this.userTags.get(r), readHarnessNativeLinks(this.home), readMarketAdoptedIds(this.home)]);
+    const display = item(r, tags, links, adopted);
+    return {
+      collection: p.collection,
+      item: display,
+      sections: [{ id: "resource", title: r.name, fields: display.fields }],
+    };
+  }
+  async resolve(layers: ResolveLayer[], resources?: readonly Resource[]): Promise<ResolveResult> {
+    if (!Array.isArray(layers)) throw invalidArgument("Expected tool layers.");
+    resources ??= (await readCatalog(this.home, ["skill", "mcp", "combination"])).resources;
+    const refs = (layer: ResolveLayer): Selection[] =>
+      layer.refs.map((r: ToolRef) => ({ kind: kind(r.collection), id: checkId(r.id), version: r.version }));
+    const report = resolveTools(resources, layers.flatMap(refs));
+    const origins = new Map<string, string[]>();
+    for (const layer of layers)
+      for (const { tool } of resolveTools(resources, refs(layer)).tools) {
+        const k = tool.kind + ":" + tool.targetId;
+        origins.set(k, [...new Set([...(origins.get(k) ?? []), layer.label])]);
+      }
+    return {
+      tools: (report.issues.some((issue) => issue.severity === "error") ? [] : report.tools).map(({ tool }) => ({
+        kind: tool.kind,
+        id: tool.id,
+        name: tool.name,
+        digest: tool.digest,
+        targetKey: tool.kind + ":" + tool.targetId,
+        layers: origins.get(tool.kind + ":" + tool.targetId) ?? [],
+      })),
+      issues: report.issues,
+      conflicts: report.issues.filter((issue) => issue.code === "TOOL_CONFLICT").map((issue) => ({
+        targetKey: issue.details.target as string, sources: issue.details.sources as string[],
+      })),
+    };
+  }
+  inspect(path: unknown) {
+    const s = string(path, "path");
+    return inspectSkill(s, toId(undefined, basename(s)));
+  }
+  async getSkill(p: Document) {
+    if (p.version) throw invalidArgument("Explicit version pinning is not supported in specVersion 1.");
+    const r = (await readResource(this.home, "skill", checkId(p.id))) as Skill;
+    const [content, links, userTags, adopted] = await Promise.all([skillContent(r), readHarnessNativeLinks(this.home), this.userTags.get(r), readMarketAdoptedIds(this.home)]);
+    return {
+      id: r.id,
+      name: r.name,
+      targetId: r.targetId,
+      digest: r.digest,
+      ...marketFields(r, adopted),
+      harnessSource: harnessSourceFor(r, links),
+      userTags,
+      tags: userTags.map((name) => ({ id: name, name })),
+      entryFile: "SKILL.md",
+      content,
+      warnings: r.warnings,
+    };
+  }
+  async saveSkill(p: Document, replace = false) {
+    let source: { directory: string } | { files: Record<string, string> }, name: string;
+    let imported: Skill | undefined;
+    if (p.source === "directory") {
+      const dir = string(p.path, "path");
+      imported = await readSkill(dir, toId(undefined, basename(dir)));
+      name = typeof p.name === "string" && p.name ? p.name : imported.name;
+      source = { directory: dir };
+    } else {
+      name = typeof p.name === "string" && p.name ? p.name : "skill";
+      let files = p.files as Record<string, string> | undefined;
+      if (!files) {
+        const rawContent = string(p.content, "SKILL.md");
+        const content = rawContent.startsWith("\uFEFF") ? rawContent.slice(1) : rawContent;
+        files = {
+          "SKILL.md": content.startsWith("---")
+            ? content
+            : "---\nname: " +
+              JSON.stringify(name) +
+              "\ndescription: " +
+              JSON.stringify(p.description || name) +
+              "\n---\n" +
+              content,
+        };
+      }
+      source = { files };
+    }
+    const id = toId(p.id ?? p.targetId, name);
+    if (Object.hasOwn((await readHarnessNativeLinks(this.home)).skills, id))
+      throw failedPrecondition("Harness 原生 Skill 为只读，请在来源引擎中编辑。", { code: "HARNESS_ASSET_READONLY" });
+    const prior = replace ? await readResource(this.home, "skill", checkId(p.id)) as Skill : undefined;
+    const targetId = p.targetId === undefined ? id : checkId(p.targetId);
+    let userTags = p.userTags === undefined ? undefined : normalizeUserTags(p.userTags);
+    if (userTags === undefined && !prior) {
+      if (imported) userTags = importedSkillTags(imported.document, await skillContent(imported));
+      else if ("files" in source) {
+        const raw = source.files[".hikoo-skill.json"];
+        const meta = raw === undefined ? {} : object(JSON.parse(raw), "Skill metadata");
+        userTags = importedSkillTags(meta, source.files["SKILL.md"] ?? "");
+      }
+    }
+    const metadata = {
+      [MARKET_MARKER]: prior?.document[MARKET_MARKER],
+      ...privateTagFields,
+      categories: prior?.document[MARKET_MARKER] ? prior.document.categories : undefined,
+      ...(typeof p.name === "string" && p.name.trim() ? { name: p.name.trim() } : {}),
+      targetId,
+    };
+    const saved = prior && "files" in source && p.files === undefined
+      ? await putSkillEdits(this.home, prior, metadata, source.files)
+      : await putSkill(this.home, id, source, metadata, replace);
+    try {
+      if (userTags !== undefined) await this.userTags.set("skill", id, userTags);
+    } catch (error) {
+      if (!prior) await this.rollbackCreate("skill", id);
+      throw error;
+    }
+    return saved;
+  }
+  async getMcp(p: Document) {
+    const m = (await readResource(this.home, "mcp", checkId(p.id))) as Mcp,
+      c = m.config;
+    const [userTags, links, adopted] = await Promise.all([this.userTags.get(m), readHarnessNativeLinks(this.home), readMarketAdoptedIds(this.home)]);
+    const record = mcpBindings(c);
+    const keys = secretKeys(record);
+    const status = keys.length ? await this.host.callCapability<{ key: string; configured: boolean }[]>(
+      "hikoo.core", "mcp.secrets.status", { mcpId: m.id, keys }, { pluginId: "vortex.core" },
+    ) : [];
+    const rows = Object.entries(record).map(([key, v]) => ({
+      key,
+      secret: typeof v !== "string",
+      configured: typeof v === "string" || status.some((s) => s.key === key && s.configured),
+      hint: typeof v === "string" ? "公开值" : "已配置",
+      ...(typeof v === "string" ? { publicValue: v } : {}),
+    }));
+    return {
+      id: m.id,
+      name: m.name,
+      targetId: m.targetId,
+      digest: m.digest,
+      ...marketFields(m, adopted),
+      harnessSource: harnessSourceFor(m, links),
+      userTags,
+      tags: userTags.map((name) => ({ id: name, name })),
+      transport: c.type,
+      ...(c.type === "stdio"
+        ? { command: c.command, args: c.args, cwd: c.cwd, env: rows, headers: [] }
+        : { url: c.url, env: [], headers: rows }),
+    };
+  }
+  async importMcp(id: string, document: unknown) {
+    const doc = object(document, "MCP");
+    parseJson("mcp", id, doc);
+    try {
+      await writeResource(this.home, "mcp", id, doc, { createOnly: true });
+    } catch (error) {
+      if (isVortexError(error) && error.code === "ALREADY_EXISTS") {
+        throw conflict(`MCP 没能保存，ID「${id}」已经被占用了。请换一个 ID，或回到列表编辑原有的这一项。`, {
+          code: "MCP_ID_EXISTS",
+          id,
+        });
+      }
+      throw error;
+    }
+    return { id };
+  }
+  async saveMcp(p: Document) {
+    const name = string(p.name, "name"),
+      id = toId(p.id ?? p.targetId, name),
+      targetId = checkId(p.targetId ?? id),
+      transport = p.transport;
+    const [{ resources }, links] = await Promise.all([readCatalog(this.home, ["mcp"]), readHarnessNativeLinks(this.home)]);
+    const current = resources.find((r): r is Mcp => r.kind === "mcp" && r.id === id);
+    if (readMcpHarnessSource(current?.document) || Object.hasOwn(links.mcps, id))
+      throw failedPrecondition("Harness 原生 MCP 为只读，请在来源引擎中编辑。", { code: "HARNESS_ASSET_READONLY" });
+    if (!p.id && current) {
+      throw conflict(`MCP 没能保存，ID「${id}」已经被占用了。请换一个 ID，或回到列表编辑原有的这一项。`, {
+        code: "MCP_ID_EXISTS",
+        id,
+      });
+    }
+    const prior = p.id ? current : undefined;
+    const previous = prior?.config;
+    const bindings = (input: unknown, old: Record<string, Binding>) =>
+      input === undefined
+        ? old
+        : {
+            ...Object.fromEntries(Object.entries(old).filter(([, v]) => typeof v === "string")),
+            ...keys(input, id),
+          };
+    const record = transport === "stdio"
+      ? bindings(p.env, previous?.type === "stdio" ? previous.env : {})
+      : bindings(p.headers, previous && previous.type !== "stdio" ? previous.headers : {});
+    const prevSecretKeys = previous ? secretKeys(mcpBindings(previous)) : [];
+    const nextSecretKeys = new Set(secretKeys(record));
+    const secretValues = p.secretValues === undefined ? [] : Object.entries(object(p.secretValues, "secretValues"));
+    for (const [key, value] of secretValues) {
+      if (!nextSecretKeys.has(key)) {
+        throw invalidArgument("密钥名称未在当前 MCP 配置中声明，请核对名称拼写后再保存。", {
+          code: "UNRECOGNIZED_MCP_CREDENTIAL_KEY",
+          key,
+        });
+      }
+      string(value, "credential value");
+    }
+    const cwd = transport === "stdio" ? normalizeMcpCwd(p.cwd) : undefined;
+    const config =
+      transport === "stdio"
+        ? {
+            type: transport,
+            command: p.command,
+            args: p.args ?? [],
+            cwd,
+            env: record,
+            url: undefined,
+            headers: undefined,
+          }
+        : {
+            type: transport,
+            url: p.url,
+            headers: record,
+            command: undefined,
+            args: undefined,
+            cwd: undefined,
+            env: undefined,
+          };
+    const patch = {
+      ...config,
+      [MARKET_MARKER]: prior?.document[MARKET_MARKER],
+      ...privateTagFields,
+      categories: prior?.document[MARKET_MARKER] ? prior.document.categories : undefined,
+      name,
+      targetId,
+    };
+    const removedKeys = prevSecretKeys.filter((key) => !nextSecretKeys.has(key));
+    if (prior) parseJson("mcp", id, { ...prior.document, ...patch });
+    const userTags = p.userTags === undefined ? undefined : normalizeUserTags(p.userTags);
+    for (const key of removedKeys) {
+      await this.host.callCapability("hikoo.core", "mcp.secrets.delete", { mcpId: id, key }, { pluginId: "vortex.core" });
+    }
+    await writeResource(this.home, "mcp", id, patch);
+    try {
+      if (userTags !== undefined) await this.userTags.set("mcp", id, userTags);
+      for (const [key, value] of secretValues) {
+        await this.host.callCapability("hikoo.core", "mcp.secrets.set", { mcpId: id, key, value }, { pluginId: "vortex.core" });
+      }
+    } catch (error) {
+      if (!prior) await this.rollbackCreate("mcp", id);
+      throw error;
+    }
+    return { id };
+  }
+  async listCombinations(p: Document) {
+    const [catalog, userTags] = await Promise.all([readCatalog(this.home, ["combination"]), this.userTags.list()]);
+    const all = (catalog.resources as Combination[]).map((r) => combination(r, this.userTags.forResource(r, userTags)));
+    const tags = p.tagIds === undefined ? [] : tagNames(p.tagIds);
+    return {
+      combinations: all.filter((r) => tags.every((tag) => r.userTags.includes(tag))),
+      ...facets(all),
+      errors: catalog.errors,
+    };
+  }
+  async getCombination(p: Document) {
+    if (p.version) throw invalidArgument("Explicit version pinning is not supported in specVersion 1.");
+    const resource = (await readResource(this.home, "combination", checkId(p.id))) as Combination;
+    return combination(resource, await this.userTags.get(resource));
+  }
+  async saveCombination(p: Document) {
+    const name = string(p.name, "name"),
+      id = p.id ? checkId(p.id) : randomUUID();
+    if (!Array.isArray(p.items)) throw invalidArgument("Expected combination items.");
+    const prior = p.id || p.expectedRevision !== undefined ? await readResource(this.home, "combination", id).catch((error) => {
+      if (p.expectedRevision !== undefined || (error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+      return undefined;
+    }) as Combination | undefined : undefined;
+    if (p.expectedRevision !== undefined && configDigest(prior!.document) !== p.expectedRevision) {
+      throw conflict("组合没能保存，因为它在别处刚被修改过。请刷新并核对最新内容后再保存。", {
+        code: "COMBINATION_CONFLICT",
+      });
+    }
+    const patch = {
+      name,
+      description: p.description,
+      [MARKET_MARKER]: prior?.document[MARKET_MARKER],
+      ...privateTagFields,
+      categories: prior?.document[MARKET_MARKER] ? prior.document.categories : undefined,
+      items: p.items.map((o) => {
+        const r = object(o, "tool reference");
+        return { kind: kind(r.collection), id: checkId(r.id), version: r.version };
+      }),
+    };
+    if (prior) parseJson("combination", id, { ...prior.document, ...patch });
+    const userTags = p.userTags === undefined ? undefined : normalizeUserTags(p.userTags);
+    await writeResource(this.home, "combination", id, patch);
+    try {
+      if (userTags !== undefined) await this.userTags.set("combination", id, userTags);
+    } catch (error) {
+      if (!prior) await this.rollbackCreate("combination", id);
+      throw error;
+    }
+    return this.getCombination({ id });
+  }
+  async saveUserTags(p: Document) {
+    const collection = kind(p.collection);
+    const id = checkId(p.id);
+    await readResource(this.home, collection, id);
+    await this.userTags.set(collection, id, normalizeUserTags(p.tags));
+    return { id };
+  }
+
+  private async marketTool<K extends "skill" | "mcp">(kind: K, id: string) {
+    const [resource, links] = await Promise.all([
+      readResource(this.home, kind, id).catch((error: NodeJS.ErrnoException) => {
+        if (error.code !== "ENOENT") throw error;
+      }),
+      readHarnessNativeLinks(this.home),
+    ]);
+    const current = resource as Extract<Tool, { kind: K }> | undefined;
+    const readOnlyNative = current ? Boolean(harnessSourceFor(current, links))
+      : Object.hasOwn(kind === "skill" ? links.skills : links.mcps, id);
+    return { current, readOnlyNative };
+  }
+
+  private async marketSkillDocument(skill: Skill) {
+    const document = { files: await readMarketSkillFiles(skill) };
+    return { document, revision: configDigest({ document, metadata: skill.document }) };
+  }
+
+  async marketExportSkill(id: string) {
+    const { current, readOnlyNative } = await this.marketTool("skill", id);
+    const state = current ? await this.marketSkillDocument(current) : { document: null, revision: null };
+    return { exists: Boolean(current), ...state, excludedFields: skillMarketExclusions, readOnlyNative };
+  }
+
+  async marketApplySkill({ id, document, expectedRevision, metadata }: {
+    id: string; document: { files: MarketSkillFiles }; expectedRevision: string | null;
+    metadata?: { name?: string; description?: string; targetId?: string };
+  }) {
+    const { current, readOnlyNative } = await this.marketTool("skill", id);
+    if (readOnlyNative) throw failedPrecondition("Harness 原生 Skill 为只读。", { code: "HARNESS_ASSET_READONLY" });
+    const revision = current ? (await this.marketSkillDocument(current)).revision : null;
+    if (revision !== expectedRevision) throw conflict("Skill 已更改，请重新预览市场更新。");
+    const saved = await putMarketSkill(this.home, id, document.files, {
+      ...metadata, targetId: current?.targetId ?? metadata?.targetId ?? id,
+    }, current);
+    return { revision: (await this.marketSkillDocument(saved)).revision };
+  }
+
+  async marketExportMcp(id: string) {
+    const { current, readOnlyNative } = await this.marketTool("mcp", id);
+    const localMeta = {
+      targetId: current?.targetId, cwd: current?.config.type === "stdio" ? current.config.cwd : undefined,
+      secretKeys: current ? secretKeys(mcpBindings(current.config)) : [], readOnlyNative,
+    };
+    return { exists: Boolean(current), document: current ? portableMcp(current.document) : null,
+      revision: current ? configDigest(current.document) : null, excludedFields: mcpMarketExclusions, localMeta };
+  }
+
+  async marketApplyMcp({ id, document, expectedRevision, workspace }: {
+    id: string; document: Document; expectedRevision: string | null; workspace?: string;
+  }) {
+    const { current, readOnlyNative } = await this.marketTool("mcp", id);
+    if (readOnlyNative) throw failedPrecondition("Harness 原生 MCP 为只读。", { code: "HARNESS_ASSET_READONLY" });
+    if ((current ? configDigest(current.document) : null) !== expectedRevision) throw conflict("MCP 已更改，请重新预览市场更新。");
+    const next = { ...await bindMarketMcp(document, id, workspace), id, targetId: current?.targetId ?? id,
+      [MARKET_MARKER]: current?.document[MARKET_MARKER] };
+    const saved = parseJson("mcp", id, next) as Mcp;
+    await writeResource(this.home, "mcp", id, saved.document, { createOnly: expectedRevision === null, replace: true });
+    return { revision: configDigest(saved.document), secretKeys: secretKeys(mcpBindings(saved.config)) };
+  }
+
+  async remove(kind: Tool["kind"], value: unknown) {
+    const id = checkId(value);
+    let managed = false;
+    if (kind === "skill" || kind === "mcp") {
+      const links = await readHarnessNativeLinks(this.home);
+      managed = Object.hasOwn(kind === "skill" ? links.skills : links.mcps, id);
+      if (kind === "mcp" && !managed) {
+        const mcp = await readResource(this.home, "mcp", id).catch((error: NodeJS.ErrnoException) => {
+          if (error.code !== "ENOENT") throw error;
+        });
+        managed = Boolean(readMcpHarnessSource(mcp?.document));
+      }
+    }
+    const removed = managed
+      ? (await this.host.callCapability<{ removed: boolean }>("hikoo.core", "harnesses.unlinkNativeAsset", { kind, id }, { pluginId: "vortex.core" })).removed
+      : kind === "mcp"
+        ? await this.host.callCapability<boolean>("hikoo.core", "mcp.remove", { mcpId: id }, { pluginId: "vortex.core" })
+        : await removeResource(this.home, kind, id);
+    if (removed) await this.userTags.remove(kind, id).catch(() => undefined);
+    return removed;
+  }
+}

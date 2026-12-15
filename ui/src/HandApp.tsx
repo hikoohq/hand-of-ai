@@ -1,0 +1,718 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  Button,
+  ConfirmDialog,
+  MarketPanel,
+  GuideTriggerButton,
+  IdentityQuickLaunchDialog,
+  IdentityWorkbench,
+  openMarketPublishOverlay,
+  PaperTabs,
+  PaperToastProvider,
+  ProgressiveGuidePanel,
+  StandaloneSettingsPanel,
+  useHostSurface,
+  usePaperToast,
+  useProgressiveGuideState,
+  useUiBridge,
+  useUiEvent,
+  useUiLocale,
+  useUiPreferences,
+  type GuideStep,
+  type IdentityQuickLaunchResult,
+  type PaperTabItem,
+} from "@hikoo-core/ai-weaver-ui/react";
+import { CliWorkbench } from "@hikoo-core/ai-weaver-ui/terminal";
+import { t } from "./i18n.js";
+import { ConsumersView } from "./components/ConsumersView.js";
+import { ResourceTabView } from "./components/ResourceTabView.js";
+import {
+  collectAllTags,
+  errorText,
+  resourceKindLabel,
+  type BuiltinMcpListResult,
+  type BuiltinMcpServerInfo,
+  type CatalogErrorEntry,
+  type CatalogItem,
+  type CombinationRecord,
+  type ConfirmRequest,
+  type ListResult,
+  type ResourceKind,
+  type ResourceSelection,
+} from "./hand-types.js";
+
+type HandTabId = "skill" | "mcp" | "combinations" | "consumers" | "market" | "identities" | "cli-workbench" | "settings";
+
+const TAB_FOR_KIND: Record<ResourceKind, HandTabId> = {
+  skill: "skill",
+  mcp: "mcp",
+  combination: "combinations",
+};
+
+const KIND_FOR_TAB: Partial<Record<HandTabId, ResourceKind>> = {
+  skill: "skill",
+  mcp: "mcp",
+  combinations: "combination",
+};
+
+async function fetchAllItems(
+  invoke: <T>(method: string, params?: Record<string, unknown>) => Promise<T>,
+  collection: string,
+): Promise<{ items: CatalogItem[]; errors: CatalogErrorEntry[] }> {
+  const items: CatalogItem[] = [];
+  let errors: CatalogErrorEntry[] = [];
+  let cursor: string | null = null;
+  for (let page = 0; page < 50; page += 1) {
+    const res: Partial<ListResult> = await invoke("tooling.items.list", {
+      collection,
+      ...(cursor ? { cursor } : {}),
+    });
+    if (res.items?.length) items.push(...res.items);
+    if (page === 0 && res.errors?.length) errors = res.errors;
+    if (!res.nextCursor) break;
+    cursor = res.nextCursor;
+  }
+  return { items, errors };
+}
+
+export function HandApp() {
+  return (
+    <PaperToastProvider>
+      <HandAppInner />
+    </PaperToastProvider>
+  );
+}
+
+function HandAppInner() {
+  const locale = useUiLocale();
+  const bridge = useUiBridge();
+  const surface = useHostSurface();
+  const { preferences } = useUiPreferences();
+  const toast = usePaperToast();
+
+  const [tab, setTab] = useState<HandTabId>("skill");
+  const [skills, setSkills] = useState<CatalogItem[]>([]);
+  const [mcp, setMcp] = useState<CatalogItem[]>([]);
+  const [builtinMcps, setBuiltinMcps] = useState<BuiltinMcpServerInfo[]>([]);
+  const [combinations, setCombinations] = useState<CombinationRecord[]>([]);
+  const [catalogErrors, setCatalogErrors] = useState<CatalogErrorEntry[]>([]);
+  const [resourceError, setResourceError] = useState("");
+  const [lastSync, setLastSync] = useState<Date | null>(null);
+
+  const [selectedByKind, setSelectedByKind] = useState<Record<ResourceKind, string | null>>({
+    skill: null,
+    mcp: null,
+    combination: null,
+  });
+  const [createRequestByKind, setCreateRequestByKind] = useState<Record<ResourceKind, number>>({
+    skill: 0,
+    mcp: 0,
+    combination: 0,
+  });
+  const [discardSignalByKind, setDiscardSignalByKind] = useState<Record<ResourceKind, number>>({
+    skill: 0,
+    mcp: 0,
+    combination: 0,
+  });
+  const [detailRefreshTick, setDetailRefreshTick] = useState(0);
+  const [mcpSecretsResetTick, setMcpSecretsResetTick] = useState(0);
+  const [consumersRefreshTick, setConsumersRefreshTick] = useState(0);
+  const [harnessRefreshTick, setHarnessRefreshTick] = useState(0);
+
+  const [confirmState, setConfirmState] = useState<{ req: ConfirmRequest; open: boolean } | null>(null);
+  const [confirmBusy, setConfirmBusy] = useState(false);
+  const [launchCombo, setLaunchCombo] = useState<{ id: string; name: string } | null>(null);
+  const [cliRunningCount, setCliRunningCount] = useState(0);
+  const [cliFocusTerminalId, setCliFocusTerminalId] = useState<string | null>(null);
+
+  const resourceLoadSeqRef = useRef(0);
+  const pendingSelectedRef = useRef<{ selection: ResourceSelection; canSelect?: () => boolean } | null>(null);
+  const selectedRef = useRef(selectedByKind);
+  selectedRef.current = selectedByKind;
+  const tabRef = useRef(tab);
+  tabRef.current = tab;
+  const dirtyByKindRef = useRef<Record<ResourceKind, { dirty: boolean; label: string }>>({
+    skill: { dirty: false, label: "" },
+    mcp: { dirty: false, label: "" },
+    combination: { dirty: false, label: "" },
+  });
+
+  const activeModal = confirmState?.open ? "confirm" : null;
+  const modalOpen = activeModal !== null;
+  const lastFocusRef = useRef<HTMLElement | null>(null);
+  const wasModalOpenRef = useRef(false);
+
+  useEffect(() => {
+    document.documentElement.lang = preferences.locale || "zh-CN";
+  }, [preferences.locale]);
+
+  useEffect(() => {
+    if (activeModal) {
+      wasModalOpenRef.current = true;
+      const selector =
+        activeModal === "confirm"
+          ? ".sp-confirm-actions button"
+          : ".paper-drawer input:not([type=hidden]), .paper-drawer .paper-select-trigger, .paper-drawer .sp-form-actions button";
+      document.querySelector<HTMLElement>(selector)?.focus();
+    } else if (wasModalOpenRef.current) {
+      wasModalOpenRef.current = false;
+      const prev = lastFocusRef.current;
+      if (prev?.isConnected) prev.focus();
+    }
+  }, [activeModal]);
+
+  const setKindSelection = useCallback((kind: ResourceKind, id: string | null) => {
+    if (pendingSelectedRef.current?.selection.kind === kind) pendingSelectedRef.current = null;
+    setSelectedByKind((prev) => (prev[kind] === id ? prev : { ...prev, [kind]: id }));
+  }, []);
+
+  const handleKindDirtyChange = useCallback((kind: ResourceKind, dirty: boolean, label: string) => {
+    dirtyByKindRef.current[kind] = { dirty, label };
+  }, []);
+
+  const requestConfirm = useCallback((req: ConfirmRequest) => {
+    setConfirmState({ req, open: true });
+  }, []);
+
+  const guardCurrentTabDirty = useCallback(
+    (action: () => void) => {
+      const currentKind = KIND_FOR_TAB[tabRef.current];
+      const info = currentKind ? dirtyByKindRef.current[currentKind] : null;
+      if (currentKind && info?.dirty) {
+        requestConfirm({
+          title: t("hand.confirm.discardTabTitle", "放弃「{label}」未保存内容？", {
+            label: info.label || resourceKindLabel(currentKind),
+          }),
+          text: t("hand.confirm.discardTabText", "当前页签存在未保存的表单改动，切换页签将放弃草稿，确定继续吗？"),
+          confirmLabel: t("hand.action.discardSwitch", "放弃并切换"),
+          danger: true,
+          onConfirm: () => {
+            dirtyByKindRef.current[currentKind] = { dirty: false, label: "" };
+            setDiscardSignalByKind((prev) => ({ ...prev, [currentKind]: prev[currentKind] + 1 }));
+            action();
+          },
+        });
+        return;
+      }
+      action();
+    },
+    [requestConfirm],
+  );
+
+  const loadResources = useCallback(
+    async (options: {
+      keepDetail?: boolean;
+      nextSelected?: ResourceSelection | null;
+      canSelectNext?: () => boolean;
+      throwOnError?: boolean;
+    } = {}) => {
+      if (!bridge) return;
+      if (options.nextSelected) {
+        pendingSelectedRef.current = { selection: options.nextSelected, canSelect: options.canSelectNext };
+      }
+      const seq = ++resourceLoadSeqRef.current;
+      setResourceError("");
+      try {
+        const [skillSettled, mcpSettled, comboSettled, builtinSettled] = await Promise.allSettled([
+          fetchAllItems((m, p) => bridge.invoke(m, p), "tool-manager.skills"),
+          fetchAllItems((m, p) => bridge.invoke(m, p), "tool-manager.mcp"),
+          bridge.invoke<{ combinations: CombinationRecord[]; errors?: CatalogErrorEntry[] }>("tooling.combinations.list", {}),
+          bridge.invoke<BuiltinMcpListResult>("ui.mcp.builtin.list", {}),
+        ]);
+        if (seq !== resourceLoadSeqRef.current) return;
+        const loadFailures: string[] = [];
+        const nextSkills = skillSettled.status === "fulfilled" ? skillSettled.value.items : null;
+        const nextMcp = mcpSettled.status === "fulfilled" ? mcpSettled.value.items : null;
+        const nextCombos = comboSettled.status === "fulfilled" ? (comboSettled.value.combinations ?? []) : null;
+        const nextBuiltin =
+          builtinSettled.status === "fulfilled" && Array.isArray(builtinSettled.value?.items)
+            ? builtinSettled.value.items
+            : null;
+        if (skillSettled.status === "rejected") loadFailures.push(`Skill：${errorText(skillSettled.reason)}`);
+        if (mcpSettled.status === "rejected") loadFailures.push(`MCP：${errorText(mcpSettled.reason)}`);
+        if (comboSettled.status === "rejected") loadFailures.push(`组合：${errorText(comboSettled.reason)}`);
+        if (nextSkills) setSkills(nextSkills);
+        if (nextMcp) setMcp(nextMcp);
+        if (nextCombos) setCombinations(nextCombos);
+        if (nextBuiltin) setBuiltinMcps(nextBuiltin);
+        setCatalogErrors([
+          ...(skillSettled.status === "fulfilled" ? skillSettled.value.errors : []),
+          ...(mcpSettled.status === "fulfilled" ? mcpSettled.value.errors : []),
+          ...(comboSettled.status === "fulfilled" ? (comboSettled.value.errors ?? []) : []),
+        ]);
+        if (loadFailures.length > 0) {
+          const message = loadFailures.join("；");
+          if (options.throwOnError) throw new Error(message);
+          setResourceError(message);
+        }
+        setLastSync(new Date());
+
+        const pending = pendingSelectedRef.current;
+        pendingSelectedRef.current = null;
+        const wanted =
+          pending && (!pending.canSelect || pending.canSelect())
+            ? pending.selection
+            : null;
+        const cur: Record<ResourceKind, string | null> = wanted
+          ? { ...selectedRef.current, [wanted.kind]: wanted.id }
+          : selectedRef.current;
+        const pruned: Record<ResourceKind, string | null> = {
+          skill: cur.skill && (!nextSkills || nextSkills.some((s) => s.id === cur.skill)) ? cur.skill : null,
+          mcp: cur.mcp && (!nextMcp || nextMcp.some((m) => m.id === cur.mcp)) ? cur.mcp : null,
+          combination: cur.combination && (!nextCombos || nextCombos.some((c) => c.id === cur.combination)) ? cur.combination : null,
+        };
+        selectedRef.current = pruned;
+        setSelectedByKind(pruned);
+        if (options.keepDetail !== false) setDetailRefreshTick((n) => n + 1);
+      } catch (err) {
+        if (seq !== resourceLoadSeqRef.current) return;
+        setResourceError(errorText(err));
+        if (options.throwOnError) throw err;
+      }
+    },
+    [bridge],
+  );
+
+  useEffect(() => {
+    void loadResources();
+  }, [loadResources]);
+
+  useUiEvent("opendata.changed", () => {
+    if (tabRef.current === "skill" || tabRef.current === "mcp" || tabRef.current === "combinations") {
+      void loadResources();
+    }
+    setHarnessRefreshTick((n) => n + 1);
+  });
+
+  const handleTabChange = useCallback(
+    (nextId: string) => {
+      const next = nextId as HandTabId;
+      if (next === tabRef.current) return;
+      guardCurrentTabDirty(() => {
+        setTab(next);
+        if (next === "skill" || next === "mcp" || next === "combinations") void loadResources({ keepDetail: false });
+        else if (next === "consumers") setConsumersRefreshTick((n) => n + 1);
+      });
+    },
+    [guardCurrentTabDirty, loadResources],
+  );
+
+  const handleJumpResource = useCallback(
+    (sel: ResourceSelection) => {
+      const targetTab = TAB_FOR_KIND[sel.kind];
+      const jump = () => {
+        setKindSelection(sel.kind, sel.id);
+        setTab(targetTab);
+      };
+      if (targetTab !== tabRef.current) guardCurrentTabDirty(jump);
+      else jump();
+    },
+    [guardCurrentTabDirty, setKindSelection],
+  );
+
+  useUiEvent<{ itemId?: string; tab?: string }>("shell.focus", (focus) => {
+    if (!focus?.itemId) return;
+    if (focus.tab === "skill" || focus.tab === "mcp" || focus.tab === "combination") {
+      void loadResources().then(() => {
+        handleJumpResource({ kind: focus.tab as ResourceKind, id: focus.itemId! });
+      });
+    }
+  });
+
+  const triggerCreate = useCallback(
+    (kind: ResourceKind) => {
+      const targetTab = TAB_FOR_KIND[kind];
+      const open = () => {
+        setTab(targetTab);
+        setCreateRequestByKind((prev) => ({ ...prev, [kind]: prev[kind] + 1 }));
+      };
+      if (targetTab !== tabRef.current) guardCurrentTabDirty(open);
+      else open();
+    },
+    [guardCurrentTabDirty],
+  );
+
+  const handleOpenPublish = useCallback(
+    (kind: "skill" | "mcp", id: string) => {
+      if (surface === "standalone") return;
+      void openMarketPublishOverlay(bridge, {
+        mode: kind,
+        localId: id,
+        allowedTypes: [kind],
+        returnPageId: "plugin-hikoo-hand-of-ai",
+        onFallback: () => {
+          toast.push({
+            tone: "warn",
+            text: t("hand.publish.overlayUnavailable", "官方市场插件未启用，无法打开发布窗口。"),
+          });
+        },
+      });
+    },
+    [bridge, surface, toast],
+  );
+
+  const allTags = useMemo(() => collectAllTags(skills, mcp, combinations), [skills, mcp, combinations]);
+
+  const handleConfirmSubmit = useCallback(async () => {
+    if (!confirmState?.open || confirmBusy) return;
+    setConfirmBusy(true);
+    try {
+      await confirmState.req.onConfirm();
+      setConfirmState((prev) => (prev ? { ...prev, open: false } : null));
+    } finally {
+      setConfirmBusy(false);
+    }
+  }, [confirmBusy, confirmState]);
+
+  const handleMcpSaved = useCallback(() => {
+    setMcpSecretsResetTick((n) => n + 1);
+  }, []);
+
+  const handleIdentityLaunched = useCallback(
+    (result: IdentityQuickLaunchResult) => {
+      if (result.mode === "desktop") {
+        const name = result.identityName || result.identityRef.identity || result.identityRef.harness || "Desktop";
+        toast.push({
+          tone: "ok",
+          title: t("hand.launch.desktopTitle", "已打开原生桌面端"),
+          text:
+            result.directoryApplied === false
+              ? t("hand.launch.desktopMainDone", "已打开「{name}」原生桌面端主窗口（该桌面端暂不支持直接定位目录）。", { name })
+              : t("hand.launch.desktopDone", "已在原生桌面端打开「{name}」。", { name }),
+        });
+        return;
+      }
+      if (result.mode !== "embedded") return;
+      if (surface === "standalone") {
+        if (result.terminalId) setCliFocusTerminalId(result.terminalId);
+        setTab("cli-workbench");
+      } else {
+        void bridge
+          ?.invoke("shell.navigate", {
+            pageId: "cli-workbench",
+            ...(result.terminalId ? { itemId: result.terminalId } : {}),
+          })
+          .catch(() => undefined);
+      }
+    },
+    [bridge, surface, toast],
+  );
+
+  const sharedCatalogProps = {
+    skills,
+    mcp,
+    builtinMcps,
+    combinations,
+    allTags,
+    catalogErrors,
+    resourceError,
+    lastSync,
+    detailRefreshTick,
+    harnessRefreshTick,
+    onJump: handleJumpResource,
+    onJumpHarnessTab: () => handleTabChange("identities"),
+    onReloadResources: loadResources,
+    onMcpSaved: handleMcpSaved,
+    onDirtyChange: handleKindDirtyChange,
+    onOpenPublish: surface !== "standalone" ? handleOpenPublish : undefined,
+    onRequestConfirm: requestConfirm,
+    onLaunchCombo: (combo: { id: string; name: string }) => setLaunchCombo(combo),
+  };
+
+  const tabs: PaperTabItem[] = [
+    {
+      id: "skill",
+      label: t("hand.tab.skill", "Skill"),
+      icon: <svg className="icon" aria-hidden="true"><use href="#i-book" /></svg>,
+      content: (
+        <ResourceTabView
+          {...sharedCatalogProps}
+          kind="skill"
+          active={tab === "skill"}
+          selectedId={selectedByKind.skill}
+          createRequestSeq={createRequestByKind.skill}
+          discardSignal={discardSignalByKind.skill}
+          onSelectId={(id) => setKindSelection("skill", id)}
+        />
+      ),
+    },
+    {
+      id: "mcp",
+      label: t("hand.tab.mcp", "MCP"),
+      icon: <svg className="icon" aria-hidden="true"><use href="#i-plug" /></svg>,
+      content: (
+        <ResourceTabView
+          {...sharedCatalogProps}
+          kind="mcp"
+          active={tab === "mcp"}
+          selectedId={selectedByKind.mcp}
+          mcpSecretsResetTick={mcpSecretsResetTick}
+          createRequestSeq={createRequestByKind.mcp}
+          discardSignal={discardSignalByKind.mcp}
+          onSelectId={(id) => setKindSelection("mcp", id)}
+        />
+      ),
+    },
+    {
+      id: "combinations",
+      label: t("hand.tab.combinations", "工具组合"),
+      icon: <svg className="icon" aria-hidden="true"><use href="#i-layers" /></svg>,
+      content: (
+        <ResourceTabView
+          {...sharedCatalogProps}
+          kind="combination"
+          active={tab === "combinations"}
+          selectedId={selectedByKind.combination}
+          createRequestSeq={createRequestByKind.combination}
+          discardSignal={discardSignalByKind.combination}
+          onSelectId={(id) => setKindSelection("combination", id)}
+        />
+      ),
+    },
+    {
+      id: "consumers",
+      label: t("hand.tab.consumers", "使用方"),
+      icon: <svg className="icon" aria-hidden="true"><use href="#i-users" /></svg>,
+      content: <ConsumersView refreshTick={consumersRefreshTick} />,
+    },
+    {
+      id: "market",
+      label: t("hand.tab.market", "市场"),
+      icon: <svg className="icon" aria-hidden="true"><use href="#i-store" /></svg>,
+      content: (
+        <div className="hand-market-source">
+          <MarketPanel
+            bookmark="hand"
+            active={tab === "market"}
+            onInstalled={async result => {
+              if (!bridge) throw new Error(t("hand.market.bridgeMissing", "无法连接 AI之手。"));
+              if (!result.target.targets.length) throw new Error(t("hand.market.noLocalTargets", "采用回执中没有本机资源。"));
+              for (const target of result.target.targets) {
+                if (target.kind !== "skill" && target.kind !== "mcp") throw new Error(t("hand.market.unexpectedTarget", "采用回执未返回 Skill 或 MCP。"));
+                const collection = target.kind === "skill" ? "tool-manager.skills" : "tool-manager.mcp";
+                const detail = await bridge.invoke<{ item: CatalogItem }>("tooling.items.get", { collection, id: target.id });
+                if (detail.item.id !== target.id) throw new Error(t("hand.market.targetMismatch", "本机资源与采用回执不符。"));
+              }
+              try {
+                await loadResources({ throwOnError: true });
+              } catch {
+                toast.push({
+                  tone: "warn",
+                  title: t("hand.market.installRefreshWarnTitle", "已安装，但本地列表刷新失败"),
+                  text: t("hand.market.installRefreshWarnText", "资源已写入本机，请手动刷新本地列表查看最新状态。"),
+                });
+              }
+            }}
+            onViewLocal={target => {
+              if (target.kind === "skill" || target.kind === "mcp") handleJumpResource({ kind: target.kind, id: target.id });
+            }}
+            onUninstallLocal={async target => {
+              if (!bridge) throw new Error(t("hand.market.bridgeMissing", "无法连接 AI之手。"));
+              if (target.kind === "skill") {
+                await bridge.invoke("ui.skills.delete", { id: target.id });
+              } else if (target.kind === "mcp") {
+                await bridge.invoke("ui.mcp.delete", { id: target.id });
+              } else {
+                throw new Error(t("hand.market.unexpectedTarget", "仅支持卸载 Skill 或 MCP。"));
+              }
+              try {
+                await loadResources({ throwOnError: true });
+              } catch {
+                toast.push({
+                  tone: "warn",
+                  title: t("hand.market.uninstallRefreshWarnTitle", "已卸载，但本地列表刷新失败"),
+                  text: t("hand.market.uninstallRefreshWarnText", "「{id}」已删除，请手动刷新本地列表查看最新状态。", { id: target.id }),
+                });
+              }
+            }}
+            renderPostInstallActions={() => (
+              <Button
+                size="small"
+                variant="primary"
+                onClick={() => {
+                  void bridge?.invoke("shell.navigate", { pageId: "written-chat", section: "chat" }).catch(() => undefined);
+                }}
+              >
+                {t("hand.market.goChat", "去对话中使用")}
+              </Button>
+            )}
+          />
+        </div>
+      ),
+    },
+    {
+      id: "identities",
+      label: t("hand.tab.identities", "身份"),
+      icon: <svg className="icon" aria-hidden="true"><use href="#i-id-card" /></svg>,
+      align: "end",
+      standaloneOnly: true,
+      content: (
+        <div className="paper-scroll-body hand-panel-body hand-panel-body--workbench">
+          <div className="sp-instrument hand-instrument">
+            <IdentityWorkbench
+              surface="standalone"
+              active={tab === "identities"}
+              onLaunched={handleIdentityLaunched}
+              onChanged={() => setHarnessRefreshTick((n) => n + 1)}
+            />
+          </div>
+        </div>
+      ),
+    },
+    {
+      id: "cli-workbench",
+      label: t("hand.tab.cliWorkbench", "CLI 工作台"),
+      icon: <svg className="icon" aria-hidden="true"><use href="#i-terminal" /></svg>,
+      badge: cliRunningCount > 0 ? cliRunningCount : undefined,
+      align: "end",
+      standaloneOnly: true,
+      content: (
+        <div className="hand-panel-body hand-panel-body--cli">
+          <CliWorkbench
+            surface="standalone"
+            active={tab === "cli-workbench"}
+            focusTerminalId={cliFocusTerminalId}
+            onRunningCountChange={setCliRunningCount}
+          />
+        </div>
+      ),
+    },
+    {
+      id: "settings",
+      label: t("hand.tab.settings", "设置"),
+      icon: <svg className="icon" aria-hidden="true"><use href="#i-sliders" /></svg>,
+      align: "end",
+      standaloneOnly: true,
+      content: <StandaloneSettingsPanel className="hand-panel-body" />,
+    },
+  ];
+
+  const handEmpty = lastSync !== null && skills.length === 0 && mcp.length === 0 && combinations.length === 0;
+  const guide = useProgressiveGuideState("hikoo.guide.hand", handEmpty);
+  const hasNativeAsset = skills.some((s) => Boolean(s.harnessSource)) || mcp.some((m) => Boolean(m.harnessSource));
+  const hasMarketAsset =
+    skills.some((s) => Boolean(s.fromMarket)) ||
+    mcp.some((m) => Boolean(m.fromMarket)) ||
+    combinations.some((c) => Boolean(c.fromMarket));
+
+  const guideSteps = useMemo<GuideStep[]>(
+    () => [
+      {
+        id: "native",
+        title: t("hand.guide.s.nativeTitle", "共用已装工具里的 Skills 和 MCP"),
+        detail: t(
+          "hand.guide.s.nativeDetail",
+          "你在 Claude Code 等工具里装过的 Skills 和 MCP，打开共享后其他 AI 工具也能用；只读取，不改原文件。",
+        ),
+        status: hasNativeAsset ? "ready" : "pending",
+        actionLabel:
+          surface === "standalone"
+            ? t("hand.guide.s.nativeActionStandalone", "前往本机引擎")
+            : t("hand.guide.s.nativeActionEmbedded", "前往 命途"),
+        onAction: () => {
+          if (surface === "standalone") {
+            handleTabChange("identities");
+          } else {
+            void bridge?.invoke("shell.navigate", { pageId: "plugin-hikoo-path-of-ai" }).catch(() => undefined);
+          }
+        },
+      },
+      {
+        id: "market",
+        title: t("hand.guide.s.marketTitle", "从市场下载现成的 Skills"),
+        detail: t(
+          "hand.guide.s.marketDetail",
+          "按用途挑选 Skills 或工具组合，下载后可以随时修改。",
+        ),
+        status: hasMarketAsset ? "ready" : "pending",
+        actionLabel: t("hand.guide.s.marketAction", "前往市场"),
+        onAction: () => handleTabChange("market"),
+      },
+      {
+        id: "combo",
+        title: t("hand.guide.s.comboTitle", "把常用的打包成组合"),
+        detail: t(
+          "hand.guide.s.comboDetail",
+          "把常用的 Skills 和 MCP 打包成一组，一次挂到某个身份或项目组上。",
+        ),
+        status: combinations.length > 0 ? "ready" : "pending",
+        actionLabel: t("hand.form.comboCreateTitle", "新建工具组合"),
+        onAction: () => triggerCreate("combination"),
+      },
+    ],
+    [bridge, combinations.length, handleTabChange, hasMarketAsset, hasNativeAsset, locale, surface, triggerCreate],
+  );
+
+  const guideBand = guide.open ? (
+    <ProgressiveGuidePanel
+      storageKey="hikoo.guide.hand"
+      title={t("hand.guide.title", "AI之手 · 速查指引")}
+      subtitle={t(
+        "hand.guide.sub",
+        "Skill 是教 AI 做事的说明书，MCP 让 AI 能连上外部工具和数据。在这里管理它们，让多个 AI 工具共用。",
+      )}
+      open={guide.open}
+      onOpenChange={guide.setOpen}
+      hideCollapsedBar
+      compact
+      questions={[]}
+      steps={guideSteps}
+    />
+  ) : null;
+
+  const tabsWithGuide = tabs.map((item) => ({
+    ...item,
+    content: (
+      <>
+        {tab === item.id ? guideBand : null}
+        {item.content}
+      </>
+    ),
+  }));
+
+  return (
+    <>
+      <main
+        className="hand-root"
+        id="hand-page"
+        data-dialog-inert-root=""
+        inert={modalOpen}
+        onFocusCapture={(event) => {
+          if (!modalOpen && event.target instanceof HTMLElement) {
+            lastFocusRef.current = event.target;
+          }
+        }}
+      >
+        <PaperTabs
+          className="hand-tabgroup"
+          ariaLabel={t("hand.nav.aria", "AI之手导航")}
+          tabs={tabsWithGuide}
+          activeId={tab}
+          onChange={handleTabChange}
+          trailing={<GuideTriggerButton open={guide.open} onToggle={guide.toggle} attention={handEmpty} />}
+        />
+      </main>
+
+      <ConfirmDialog
+        open={Boolean(confirmState?.open)}
+        title={confirmState?.req.title}
+        text={confirmState?.req.text}
+        confirmLabel={confirmState?.req.confirmLabel}
+        danger={confirmState?.req.danger}
+        busy={confirmBusy}
+        onCancel={() => setConfirmState((prev) => (prev ? { ...prev, open: false } : null))}
+        onExited={() => setConfirmState((prev) => (prev && !prev.open ? null : prev))}
+        onConfirm={() => void handleConfirmSubmit()}
+      />
+
+      <IdentityQuickLaunchDialog
+        mode="combination"
+        combinationId={launchCombo?.id}
+        combinationName={launchCombo?.name}
+        open={Boolean(launchCombo)}
+        onClose={() => setLaunchCombo(null)}
+        onLaunched={handleIdentityLaunched}
+      />
+    </>
+  );
+}

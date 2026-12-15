@@ -1,0 +1,225 @@
+import { test, type TestContext } from "node:test";
+import { strict as assert } from "node:assert";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { homedir, tmpdir } from "node:os";
+import { join } from "node:path";
+import { failedPrecondition, unavailable, type BuiltinMcpListResult, type UserTagKind, type UserTagsStoreFile } from "@hikoo-core/ai-law-contracts";
+import { harnessNativeLinksPath, resolveResourceUserTags, userTagKey, writeGroup, writeResource, writeWorkspaceFile, type Selection } from "@hikoo-core/ai-scroll-spec";
+import { usesTool } from "./consumers.js";
+import { OpenLibrary } from "./library.js";
+import { COLLECTIONS, PLUGIN_ID, type ConsumerFindResult,
+  type ConsumerLayersResult, type ConsumerTargetsResult,
+  type HarnessAssetSource, type ListResult, type ResolveResult } from "./contract.js";
+import { createHandOfAiPlugin } from "./plugin.js";
+const ownUi = { callerKind: "ui" as const, callerId: PLUGIN_ID };
+const externalPlugin = { callerKind: "plugin" as const, callerId: "hikoo.other" };
+const member = { callerKind: "member" as const, callerId: "agent" };
+type Params = Record<string, unknown>;
+type CoreCall = { method: string; params: Params };
+
+async function setup(t: TestContext, core: (call: CoreCall, home: string) => unknown = () => true) {
+  const home = await mkdtemp(join(tmpdir(), "hand-test-"));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const calls: CoreCall[] = [], tagWrites: CoreCall[] = [];
+  const tagStore: UserTagsStoreFile = { specVersion: "1", items: {} };
+  const { methods } = await createHandOfAiPlugin().activate({
+    pluginId: PLUGIN_ID, homeDir: home,
+    dataDir: join(home, ".data"), cacheDir: join(home, ".cache"), configDir: join(home, ".config"),
+    logger: { debug() {}, info() {}, warn() {}, error() {} },
+    host: {
+      async callCapability<T>(capability: string, method: string, params: Params = {}, options?: { pluginId?: string }) {
+        assert.deepEqual(
+          [capability, options?.pluginId],
+          ["hikoo.core", "vortex.core"],
+        );
+        const call = { method, params };
+        const result = await core(call, home);
+        if (method.startsWith("tags.")) {
+          if (method === "tags.list") return tagStore as T;
+          const kind = params.kind as UserTagKind, id = String(params.id), key = userTagKey(kind, id);
+          if (method === "tags.get") return resolveResourceUserTags(tagStore, kind, id) as T;
+          tagWrites.push(call);
+          if (method === "tags.set") return (tagStore.items[key] = params.tags as string[]) as T;
+          return (delete tagStore.items[key]) as T;
+        }
+        calls.push(call);
+        return result as T;
+      },
+      listCapabilities: () => [], listCapabilityProviders: () => [],
+      emitEvent() {}, onEvent: () => () => undefined,
+    },
+  });
+  const ui = async <T = unknown>(method: string, params: Params) => (await methods!["ui." + method](params, ownUi)) as T;
+  const list = (collection: string, tagIds?: string[]) => methods!["tooling.items.list"]({ collection, tagIds }, externalPlugin) as Promise<ListResult>;
+  return { home, methods: methods!, ui, list, calls, tagStore, tagWrites };
+}
+test("Skills, MCPs and combinations support CRUD, tags and resolution", async (t) => {
+  const { home, methods, ui, list, calls, tagWrites } = await setup(t, ({ method }) => method === "harnesses.unlinkNativeAsset" ? { removed: true } : true);
+  const skill = { collection: COLLECTIONS.SKILLS, id: "review-skill" };
+  const mcp = { collection: COLLECTIONS.MCP, id: "gh-mcp" };
+  const review = { name: "Review", targetId: skill.id, content: "# Review", userTags: [" initial ", "initial"] };
+  await assert.rejects(async () => methods["ui.skills.import"](review, externalPlugin), { code: "FORBIDDEN" });
+  await assert.rejects(() => ui("tags.save", { ...skill, id: "Bad ID!", tags: ["dev"] }), { code: "INVALID_ARGUMENT" });
+  assert.equal((await ui<{ id: string }>("skills.import", review)).id, skill.id);
+  const source = { harnessId: "local", targetId: "codex-cli", displayName: "Codex", sourcePath: join(home, "skills", skill.id) };
+  await mkdir(join(home, "local"));
+  await writeFile(harnessNativeLinksPath(home), JSON.stringify({ links: { skills: { [skill.id]: source } } }));
+  const sidecar = join(source.sourcePath, ".hikoo-skill.json"), beforeTags = await readFile(sidecar, "utf8");
+  await ui("userTags.save", { ...skill, tags: ["dev", "qa"] });
+  const [listed] = (await list(skill.collection)).items;
+  assert.deepEqual([tagWrites[0]?.params.tags, listed.harnessSource, listed.tags.map(tag => tag.id)], [["initial"], source, ["dev", "qa"]]);
+  assert.equal(await readFile(sidecar, "utf8"), beforeTags);
+  const config = { name: "GitHub", targetId: mcp.id, transport: "stdio", command: "npx" };
+  const document = { specVersion: "1", name: config.name, type: "stdio", command: config.command, "x-hikoo-harness-source": source };
+  assert.deepEqual(await ui("mcp.save", { id: mcp.id, document }), { id: mcp.id });
+  const detail = await ui<{ env: unknown[]; harnessSource?: HarnessAssetSource }>("mcp.get", { id: mcp.id });
+  assert.deepEqual([detail.env, detail.harnessSource], [[], source]);
+  const combo = await ui<{ id: string; userTags: string[] }>("combinations.save", { name: "Core Kit", items: [skill, mcp], userTags: ["kit"] });
+  await assert.rejects(() => ui("combinations.save", { ...combo, expectedRevision: "stale", name: "Updated Kit", items: [skill] }), { code: "CONFLICT" });
+  const layer = { label: "identity", refs: [{ collection: COLLECTIONS.COMBINATIONS, id: combo.id }] };
+  const result = await methods["tooling.resolve"]({ layers: [layer] }, externalPlugin) as ResolveResult;
+  assert.deepEqual([combo.userTags, result.issues, result.tools.map(tool => tool.targetKey).sort()], [["kit"], [], ["mcp:gh-mcp", "skill:review-skill"]]);
+  const blocked = { code: "FAILED_PRECONDITION" };
+  await assert.rejects(() => ui("skills.update", { ...review, id: skill.id }), blocked);
+  await assert.rejects(() => ui("mcp.save", { ...config, id: mcp.id }), blocked);
+  assert.equal(await ui("mcp.delete", { id: mcp.id }), true);
+  assert.deepEqual(tagWrites.at(-1), { method: "tags.remove", params: { kind: "mcp", id: mcp.id } });
+  assert.deepEqual(calls, [{ method: "harnesses.unlinkNativeAsset", params: { kind: "mcp", id: mcp.id } }]);
+});
+test("MCP credentials stay in Vault and obsolete keys are deleted", async (t) => {
+  const id = "test-mcp", value = "vault-only-fixture";
+  const { home, ui, list, calls } = await setup(t, async ({ method, params }, home) => {
+    if (method === "mcp.secrets.set") {
+      const persisted = await readFile(join(home, "mcp", id + ".json"), "utf8");
+      assert.ok(persisted.includes("mcp/" + id + "/" + params.key));
+      assert.ok(!persisted.includes(value) && !Object.hasOwn(JSON.parse(persisted), "secretValues"));
+    }
+    if (method === "mcp.secrets.status") return [{ key: "TOKEN", configured: true }, { key: "OLD", configured: false }];
+    return true;
+  });
+  const config = { name: "Example", transport: "stdio", command: "npx", args: ["-y", "", "mcp"] };
+  await ui("mcp.save", { ...config, targetId: id, cwd: "~/mcp-work", env: ["TOKEN", "OLD"], secretValues: { TOKEN: value }, userTags: ["vault"] });
+  const file = join(home, "mcp", id + ".json");
+  const before = await readFile(file, "utf8"), document = JSON.parse(before);
+  assert.equal(document.cwd, join(homedir(), "mcp-work"));
+  for (const [bad, pattern] of [[{ secretValues: { OTHER: value } }], [{ cwd: "./rel", env: [] }, /绝对路径/], [{ cwd: "~other/dir", env: [] }, /绝对路径/]] as const)
+    await assert.rejects(() => ui("mcp.save", { ...config, id, ...bad }), { code: "INVALID_ARGUMENT", ...(pattern ? { message: pattern } : {}) });
+  assert.equal(await readFile(file, "utf8"), before);
+  document.env.REGION = "local";
+  await writeFile(file, JSON.stringify({ ...document, "x-hikoo-market": true, categories: ["工程"] }));
+  const [mcp] = (await list(COLLECTIONS.MCP, ["vault"])).items;
+  const { transport, endpoint, bindingCount, secretCount } = Object.fromEntries(mcp.fields.map(({ id, value }) => [id, value]));
+  assert.deepEqual({ transport, endpoint, bindingCount, secretCount }, {
+    transport: "stdio", endpoint: "npx -y mcp", bindingCount: "3", secretCount: "2",
+  });
+  assert.deepEqual(calls, [{ method: "mcp.secrets.set", params: { mcpId: id, key: "TOKEN", value } }]);
+  assert.deepEqual((await ui<{ env: unknown[] }>("mcp.get", { id })).env, [
+    { key: "TOKEN", secret: true, configured: true, hint: "已配置" },
+    { key: "OLD", secret: true, configured: false, hint: "已配置" },
+    { key: "REGION", secret: false, configured: true, hint: "公开值", publicValue: "local" },
+  ]);
+  assert.deepEqual(calls.at(-1), { method: "mcp.secrets.status", params: { mcpId: id, keys: ["TOKEN", "OLD"] } });
+  await ui("mcp.save", { ...config, id, cwd: "  ", env: ["TOKEN"] });
+  assert.equal(JSON.parse(await readFile(file, "utf8")).cwd, undefined);
+  await ui("mcp.save", { id, name: config.name, transport: "http", url: "https://example.invalid/mcp", cwd: "./ignored" });
+  assert.deepEqual(calls.slice(2), ["OLD", "TOKEN"].map((key) => ({ method: "mcp.secrets.delete", params: { mcpId: id, key } })));
+  assert.deepEqual((await ui<{ marketCategories: string[] }>("mcp.get", { id })).marketCategories, ["工程"]);
+  assert.equal(await ui("mcp.delete", { id }), true);
+  assert.deepEqual(calls.at(-1)?.method, "mcp.remove");
+});
+test("MCP management is own-UI only and an unconfigured secret returns null", async (t) => {
+  const { methods, ui, calls } = await setup(t, () => { throw failedPrecondition("Credential not configured."); });
+  const input = { id: "test-mcp", key: "TOKEN", value: "fixture", harnessId: "test-harness", digest: "digest" };
+  const suffixes = ["secrets.set", "secrets.delete", "secrets.read", "harnesses", "preview", "confirm", "check"];
+  for (const suffix of suffixes) for (const caller of [externalPlugin, member])
+    await assert.rejects(async () => methods["ui.mcp." + suffix](input, caller), { code: "FORBIDDEN" });
+  assert.deepEqual(calls, []);
+  assert.deepEqual(await ui("mcp.secrets.read", input), { mcpId: input.id, key: input.key, configured: false, value: null });
+});
+test("built-in MCP display reads host metadata, restricts callers and tolerates older Core", async (t) => {
+  const result: BuiltinMcpListResult = { items: [{
+    name: "hikoo-secretary", scope: "secretary", providerPluginId: "hikoo.fixture", providerVersion: "1.5.2",
+    tools: [{ name: "current_tool", description: "A tool supplied by the test provider.", readOnly: true }],
+  }] };
+  let ready = true;
+  const { ui, methods, calls } = await setup(t, () => {
+    if (!ready) throw unavailable("Unavailable.");
+    return result;
+  });
+  await assert.rejects(async () => methods["ui.mcp.builtin.list"]({}, externalPlugin), { code: "FORBIDDEN" });
+  assert.deepEqual(await ui("mcp.builtin.list", {}), result);
+  assert.deepEqual(calls, [{ method: "hostMcp.builtin.list", params: {} }]);
+  ready = false;
+  assert.deepEqual(await ui("mcp.builtin.list", {}), { items: [] });
+});
+test("Skill imports seed sidecar tags and later edits keep them", async (t) => {
+  const { home, ui, list, tagWrites } = await setup(t), id = "writer", userTags = ["旧标签", "首签", "研发", "文档写作"];
+  const files = { "SKILL.md": "---\nname: Writer\ndescription: Docs\ntags: [首签]\ncategories: [文档写作]\n---\n# Doc",
+    ".hikoo-skill.json": JSON.stringify({ specVersion: "1", tags: ["旧标签"], categories: ["研发"] }) };
+  await ui("skills.import", { id, files });
+  assert.deepEqual(tagWrites.map(({ params }) => params.tags), [userTags]);
+  await ui("skills.update", { id, content: "Updated" });
+  assert.deepEqual([(await ui<{ userTags: string[] }>("skills.get", { id })).userTags, (await list(COLLECTIONS.SKILLS, userTags)).items[0].userTags], [userTags, userTags]);
+  const doc = JSON.parse(await readFile(join(home, "skills", id, ".hikoo-skill.json"), "utf8"));
+  assert.deepEqual([tagWrites.length, doc.tags, doc.userTags, doc.categories], [1, undefined, undefined, undefined]);
+});
+test("Market Skill updates preserve nested private sidecars", async t => {
+  const { home, methods, ui } = await setup(t);
+  const id = "review", market = { callerKind: "plugin", callerId: "hikoo.market", callerPrivileges: ["market"] } as const;
+  const sidecar = "references/.hikoo-skill.json", local = '{"note":"local"}';
+  await ui("skills.import", { id, files: { "SKILL.md": "---\nname: Review\ndescription: Review notes\n---\n", [sidecar]: local } });
+  const { revision, document } = await methods["market.skills.export"]({ id }, market) as { revision: string; document: Params };
+  await methods["market.skills.apply"]({ id, document, expectedRevision: revision, metadata: { name: "Updated" } }, market);
+  assert.equal(await readFile(join(home, "skills", id, sidecar), "utf8"), local);
+});
+test("Consumers include enabled local seats and expand combinations", async (t) => {
+  const leaf = { kind: "skill", id: "read" } as const, ref = { collection: COLLECTIONS.SKILLS, id: leaf.id };
+  const combo = { kind: "combination", id: "kit" } as const, comboRef = { collection: COLLECTIONS.COMBINATIONS, id: combo.id };
+  const writer = { label: "身份", name: "Writer", ref: "identity:writer" };
+  const { home, methods, ui } = await setup(t);
+  await ui("skills.import", { name: "Read", targetId: leaf.id, content: "# Read" });
+  await writeResource(home, "combination", combo.id, { specVersion: "1", name: "Kit", items: [leaf] });
+  for (const id of ["writer", "writer2"]) await writeResource(home, "identity", id, { specVersion: "1", name: writer.name, harness: "local", tools: [combo] });
+  const root = join(home, "project"), seat = { id: "on", name: "Seat", overrideName: "Lead", identity: "writer", role: "", tools: [leaf] };
+  await writeResource(home, "workspace", "ws", { specVersion: "1", name: "Workspace", rootPath: root });
+  await writeWorkspaceFile(root, { specVersion: "1", id: "ws", name: "Workspace", repos: [] });
+  await writeGroup(root, { specVersion: "1", name: "Group", leadMemberId: seat.id, rules: "", lifecycle: "completed", sharedTools: [leaf],
+    members: [seat, { ...seat, id: "off", disabled: true }] });
+  const call = async <T>(method: string, input: Params = {}) => await methods["tooling.consumers." + method](input, externalPlugin) as T;
+  const { complete, targets } = await call<ConsumerTargetsResult>("targets");
+  assert.deepEqual([complete, targets.map(target => target.ref)], [true, ["identity:writer", "identity:writer2", "member:ws:on"]]);
+  const { toolCount, issueCount, groupId, groupName, archived, layerLabels } = targets[2];
+  assert.deepEqual({ toolCount, issueCount, groupId, groupName, archived, layerLabels }, {
+    toolCount: 1, issueCount: 0, groupId: "ws", groupName: "Group", archived: true,
+    layerLabels: ["身份：Writer", "项目组共享：Group", "席位专属：Lead"],
+  });
+  const { layers } = await call<ConsumerLayersResult>("layers", { routeId: targets[2].routeId });
+  assert.deepEqual(layers.map(layer => layer.label), ["身份：Writer", "项目组共享：Group", "席位专属：Lead"]);
+  assert.deepEqual(await call<ConsumerFindResult>("find", { ref }), { complete: true, users: [
+    writer, { ...writer, ref: "identity:writer2" }, { ref: "member:ws:on", label: "项目组席位", name: "Group · Lead" }] });
+  const cycle = new Map<string, Selection[]>([[combo.id, [{ kind: "combination", id: "nested" }]], ["nested", [combo, leaf]]]);
+  assert.ok(usesTool(layers, ref, cycle) && usesTool(layers, { ...comboRef, id: "nested" }, cycle));
+  await writeWorkspaceFile(root, { specVersion: "1", id: "other", name: "Workspace", repos: [] });
+  const replaced = await call<ConsumerTargetsResult>("targets");
+  assert.deepEqual([replaced.complete, replaced.targets.some(target => target.ref === "member:ws:on")], [false, false]);
+});
+
+test("consumer targets skip empty settings and report resolver problems once", async (t) => {
+  const { home, methods } = await setup(t);
+  const resolve = t.mock.method(OpenLibrary.prototype, "resolve");
+  const identity = (id: string, tools: Selection[]) =>
+    writeResource(home, "identity", id, { specVersion: "1", name: id, harness: "local", tools });
+  const targets = () => methods["tooling.consumers.targets"]({}, externalPlugin) as Promise<ConsumerTargetsResult>;
+  await identity("empty", []);
+  const [empty] = (await targets()).targets;
+  assert.deepEqual([empty.ref, empty.toolCount, empty.issueCount], ["identity:empty", 0, 0]);
+  assert.equal(resolve.mock.calls.length, 0);
+  for (const [id, command] of [["server-a", "node"], ["server-b", "deno"]]) {
+    await writeResource(home, "mcp", id, { specVersion: "1", name: id, targetId: "shared", type: "stdio", command });
+  }
+  await identity("problem", ["server-a", "server-b", "missing"].map(id => ({ kind: "mcp", id })));
+  const { targets: entries } = await targets();
+  const problem = entries.find(target => target.ref === "identity:problem")!;
+  assert.deepEqual([problem.toolCount, problem.issueCount, problem.hasError], [0, 2, true]);
+  assert.equal(resolve.mock.calls.length, 1);
+});

@@ -1,0 +1,996 @@
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import {
+  Button,
+  EMPTY_FILTER_STATE,
+  EmptyState,
+  FilterBar,
+  ListDetailLayout,
+  Notice,
+  originBadgeLabel,
+  PaperDraftCard,
+  StatusBar,
+  WorkbenchList,
+  useCardDensity,
+  usePaperToast,
+  useUiBridge,
+  useUiLocale,
+  useViewportTier,
+  type FilterState,
+  type ListDetailMode,
+  type WorkbenchCardProps,
+} from "@hikoo-core/ai-weaver-ui/react";
+import {
+  buildCatalogFilterFields,
+  filterAndSortCatalogItems,
+  getSortsByKind,
+  getTabMeta,
+  normalizeCatalogItems,
+  type NormalizedCardItem,
+} from "../catalog-model.js";
+import {
+  isReducedMotionActive,
+  measureCardTargetRect,
+  type ActiveFlipGhost,
+  type DraftPreview,
+  type PendingFlip,
+} from "../draft-motion.js";
+import {
+  errorText,
+  resourceKindLabel,
+  type BuiltinMcpServerInfo,
+  type CatalogErrorEntry,
+  type CatalogItem,
+  type CombinationRecord,
+  type ConfirmRequest,
+  type ConsumerUsage,
+  type McpDetail,
+  type ResourceKind,
+  type ResourceSelection,
+  type SkillDetail,
+} from "../hand-types.js";
+import { t } from "../i18n.js";
+import { BuiltinMcpSection, filterBuiltinMcps } from "./BuiltinMcpSection.js";
+import { ResourceDetail, type InlineSavedMeta, type LoadedResourceDetail } from "./ResourceDetail.js";
+import {
+  CombinationFormPane,
+  McpFormPane,
+  SkillFormPane,
+  type FormSavedMeta,
+} from "./ResourceFormPane.js";
+
+function defaultDraftPreview(kind: ResourceKind): DraftPreview {
+  if (kind === "skill") {
+    return {
+      title: t("hand.draft.skillTitle", "未命名 Skill"),
+      meta: t("hand.draft.skillMetaDir", "目录导入 · 待保存"),
+    };
+  }
+  if (kind === "mcp") {
+    return {
+      title: t("hand.draft.mcpTitle", "未命名 MCP"),
+      meta: t("hand.draft.mcpMeta", "{transport} · {target}", {
+        transport: "STDIO",
+        target: t("hand.draft.pending", "待保存"),
+      }),
+    };
+  }
+  return {
+    title: t("hand.draft.comboTitle", "未命名组合"),
+    meta: t("hand.draft.comboMeta", "{count} 项工具 · 待保存", { count: 0 }),
+  };
+}
+
+export interface ResourceTabViewProps {
+  kind: ResourceKind;
+  builtinMcps?: readonly BuiltinMcpServerInfo[];
+  active: boolean;
+  skills: CatalogItem[];
+  mcp: CatalogItem[];
+  combinations: CombinationRecord[];
+  allTags: string[];
+  catalogErrors: CatalogErrorEntry[];
+  resourceError: string;
+  lastSync: Date | null;
+  selectedId: string | null;
+  detailRefreshTick: number;
+  harnessRefreshTick: number;
+  mcpSecretsResetTick?: number;
+  createRequestSeq: number;
+  discardSignal: number;
+  onSelectId: (id: string | null) => void;
+  onJump: (sel: ResourceSelection) => void;
+  onJumpHarnessTab?: () => void;
+  onReloadResources: (options?: {
+    keepDetail?: boolean;
+    nextSelected?: ResourceSelection | null;
+    canSelectNext?: () => boolean;
+  }) => Promise<void>;
+  onMcpSaved?: () => void;
+  onDirtyChange: (kind: ResourceKind, dirty: boolean, label: string) => void;
+  onOpenPublish?: (kind: "skill" | "mcp", id: string) => void;
+  onRequestConfirm: (req: ConfirmRequest) => void;
+  onLaunchCombo?: (combo: { id: string; name: string }) => void;
+}
+
+export function ResourceTabView({
+  kind,
+  builtinMcps,
+  active,
+  skills,
+  mcp,
+  combinations,
+  allTags,
+  catalogErrors,
+  resourceError,
+  lastSync,
+  selectedId,
+  detailRefreshTick,
+  harnessRefreshTick,
+  mcpSecretsResetTick,
+  createRequestSeq,
+  discardSignal,
+  onSelectId,
+  onJump,
+  onJumpHarnessTab,
+  onReloadResources,
+  onMcpSaved,
+  onDirtyChange,
+  onOpenPublish,
+  onRequestConfirm,
+  onLaunchCombo,
+}: ResourceTabViewProps) {
+  const locale = useUiLocale();
+  const bridge = useUiBridge();
+  const toast = usePaperToast();
+  const tier = useViewportTier();
+  const meta = getTabMeta(kind);
+  const kindLabel = resourceKindLabel(kind);
+
+  const [filter, setFilter] = useState<FilterState>(() => ({ ...EMPTY_FILTER_STATE, sort: "name" }));
+  const [desktopMode, setDesktopMode] = useState<ListDetailMode>("split");
+  const [mobileView, setMobileView] = useState<"list" | "detail">("list");
+  const [statusNote, setStatusNote] = useState("");
+  const [detail, setDetail] = useState<LoadedResourceDetail | null>(null);
+  const [detailError, setDetailError] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
+
+  const [createOpen, setCreateOpen] = useState(false);
+  const [createExiting, setCreateExiting] = useState(false);
+  const [createToken, setCreateToken] = useState(0);
+  const [draftPreview, setDraftPreview] = useState<DraftPreview>(() => defaultDraftPreview(kind));
+  const [justCreatedId, setJustCreatedId] = useState<string | null>(null);
+  const [flipGhost, setFlipGhost] = useState<ActiveFlipGhost | null>(null);
+
+  const view: ListDetailMode = tier === "mobile" ? mobileView : desktopMode;
+  const { density, setDensity } = useCardDensity(view);
+
+  const detailSeqRef = useRef(0);
+  const createSeqRef = useRef(0);
+  const createOpenRef = useRef(createOpen);
+  createOpenRef.current = createOpen;
+  const formDirtyRef = useRef(false);
+  const exitTimerRef = useRef<number | null>(null);
+  const justCreatedTimerRef = useRef<number | null>(null);
+  const pendingFlipRef = useRef<PendingFlip | null>(null);
+  const listWrapRef = useRef<HTMLDivElement | null>(null);
+  const flipGhostRef = useRef<HTMLDivElement | null>(null);
+  const selectedIdRef = useRef<string | null>(selectedId);
+  selectedIdRef.current = selectedId;
+  const lastSelectedRef = useRef<string | null>(null);
+  const prevLoadedIdRef = useRef<string | null>(null);
+  const prevFilterSelectedRef = useRef<string | null>(selectedId);
+  const lastCreateReqRef = useRef(createRequestSeq);
+  const lastDiscardSigRef = useRef(discardSignal);
+
+  useEffect(
+    () => () => {
+      createSeqRef.current += 1;
+      pendingFlipRef.current = null;
+      if (exitTimerRef.current !== null) window.clearTimeout(exitTimerRef.current);
+      if (justCreatedTimerRef.current !== null) window.clearTimeout(justCreatedTimerRef.current);
+    },
+    [],
+  );
+
+  const handleCreateDirtyChange = useCallback(
+    (dirty: boolean) => {
+      if (createSeqRef.current !== createToken || !createOpenRef.current) return;
+      formDirtyRef.current = dirty;
+      onDirtyChange(kind, dirty, meta.createLabel);
+    },
+    [createToken, kind, meta.createLabel, onDirtyChange],
+  );
+
+  const handleEditDirtyChange = useCallback(
+    (dirty: boolean) => {
+      if (createOpenRef.current) return;
+      formDirtyRef.current = dirty;
+      onDirtyChange(kind, dirty, `${t("hand.action.edit", "编辑")} ${kindLabel}`);
+    },
+    [kind, kindLabel, onDirtyChange],
+  );
+
+  const closeCreatePane = useCallback(
+    (after?: () => void) => {
+      createSeqRef.current += 1;
+      pendingFlipRef.current = null;
+      if (exitTimerRef.current !== null) {
+        window.clearTimeout(exitTimerRef.current);
+        exitTimerRef.current = null;
+      }
+      const finish = () => {
+        setCreateOpen(false);
+        setCreateExiting(false);
+        formDirtyRef.current = false;
+        onDirtyChange(kind, false, "");
+        after?.();
+      };
+      if (isReducedMotionActive()) {
+        finish();
+        return;
+      }
+      setCreateExiting(true);
+      exitTimerRef.current = window.setTimeout(() => {
+        exitTimerRef.current = null;
+        finish();
+      }, 150);
+    },
+    [kind, onDirtyChange],
+  );
+
+  const guardUnsavedThen = useCallback(
+    (action: () => void) => {
+      if (createOpen && formDirtyRef.current) {
+        onRequestConfirm({
+          title: t("hand.confirm.discardCreateTitle", "放弃{label}草稿？", { label: meta.createLabel }),
+          text: t("hand.confirm.discardCreateText", "当前表单中已有未保存内容，离开将放弃草稿并清空临时输入，确定继续吗？"),
+          confirmLabel: t("hand.action.discardLeave", "放弃并离开"),
+          danger: true,
+          onConfirm: action,
+        });
+        return;
+      }
+      if (!createOpen && formDirtyRef.current) {
+        onRequestConfirm({
+          title: t("hand.confirm.discardEditTitle", "放弃对「{name}」的修改？", { name: detail?.data.name ?? kindLabel }),
+          text: t("hand.confirm.discardEditText", "当前编辑表单存在未保存改动，离开将放弃修改，确定继续吗？"),
+          confirmLabel: t("hand.action.discardLeave", "放弃并离开"),
+          danger: true,
+          onConfirm: action,
+        });
+        return;
+      }
+      action();
+    },
+    [createOpen, detail?.data.name, kindLabel, meta.createLabel, onRequestConfirm],
+  );
+
+  useEffect(() => {
+    if (discardSignal === lastDiscardSigRef.current) return;
+    lastDiscardSigRef.current = discardSignal;
+    if (exitTimerRef.current !== null) {
+      window.clearTimeout(exitTimerRef.current);
+      exitTimerRef.current = null;
+    }
+    createSeqRef.current += 1;
+    pendingFlipRef.current = null;
+    setCreateOpen(false);
+    setCreateExiting(false);
+    setFlipGhost(null);
+    formDirtyRef.current = false;
+    onDirtyChange(kind, false, "");
+  }, [discardSignal, kind, onDirtyChange]);
+
+  const openCreatePane = useCallback(() => {
+    if (createOpen && !createExiting) {
+      setDesktopMode((prev) => (prev === "list" ? "split" : prev));
+      setMobileView("detail");
+      return;
+    }
+    guardUnsavedThen(() => {
+      if (exitTimerRef.current !== null) {
+        window.clearTimeout(exitTimerRef.current);
+        exitTimerRef.current = null;
+      }
+      const nextToken = ++createSeqRef.current;
+      setCreateToken(nextToken);
+      pendingFlipRef.current = null;
+      setJustCreatedId(null);
+      setDraftPreview(defaultDraftPreview(kind));
+      setCreateExiting(false);
+      setCreateOpen(true);
+      setDesktopMode((prev) => (prev === "list" ? "split" : prev));
+      setMobileView("detail");
+    });
+  }, [createExiting, createOpen, guardUnsavedThen, kind]);
+
+  useEffect(() => {
+    if (createRequestSeq === lastCreateReqRef.current) return;
+    lastCreateReqRef.current = createRequestSeq;
+    openCreatePane();
+  }, [createRequestSeq, openCreatePane]);
+
+  const requestCancelCreate = useCallback(() => {
+    if (!createOpen || createExiting) return;
+    guardUnsavedThen(() => {
+      closeCreatePane(() => {
+        if (tier === "mobile") setMobileView("list");
+      });
+    });
+  }, [closeCreatePane, createExiting, createOpen, guardUnsavedThen, tier]);
+
+  useEffect(() => {
+    if (selectedId && selectedId !== lastSelectedRef.current) {
+      setMobileView("detail");
+      setDesktopMode((prev) => (prev === "list" ? "split" : prev));
+    } else if (!selectedId && !createOpen) {
+      setMobileView("list");
+    }
+    lastSelectedRef.current = selectedId;
+  }, [createOpen, selectedId]);
+
+  const items = useMemo(
+    () => normalizeCatalogItems(kind, skills, mcp, combinations),
+    [combinations, kind, locale, mcp, skills],
+  );
+  const filterFields = useMemo(() => buildCatalogFilterFields(kind, items), [items, kind, locale]);
+  const sorts = useMemo(() => getSortsByKind(kind), [kind, locale]);
+  const visibleItems = useMemo(() => filterAndSortCatalogItems(items, filter), [filter, items]);
+
+  const visibleBuiltinMcps = useMemo(
+    () => (kind === "mcp" && builtinMcps?.length ? filterBuiltinMcps(builtinMcps, filter.query) : []),
+    [builtinMcps, filter.query, kind, locale],
+  );
+
+  const isSelectedVisible =
+    !selectedId ||
+    items.length === 0 ||
+    formDirtyRef.current ||
+    visibleItems.some((item) => item.id === selectedId);
+  const effectiveSelectedId = isSelectedVisible ? selectedId : null;
+
+  useEffect(() => {
+    const selectionChanged = selectedId !== prevFilterSelectedRef.current;
+    prevFilterSelectedRef.current = selectedId;
+    if (!selectedId || items.length === 0) return;
+    if (formDirtyRef.current) return;
+    if (visibleItems.some((item) => item.id === selectedId)) return;
+    if (selectionChanged && items.some((item) => item.id === selectedId)) {
+      setFilter((prev) => ({ ...EMPTY_FILTER_STATE, sort: prev.sort ?? "name" }));
+      return;
+    }
+    onSelectId(null);
+  }, [items, visibleItems, selectedId, onSelectId]);
+
+  useLayoutEffect(() => {
+    const pending = pendingFlipRef.current;
+    if (!pending || createOpen) return;
+    if (selectedId !== pending.id) {
+      pendingFlipRef.current = null;
+      return;
+    }
+    if (!visibleItems.some((item) => item.id === pending.id)) return;
+    pendingFlipRef.current = null;
+    if (isReducedMotionActive()) return;
+    const to = measureCardTargetRect(listWrapRef.current, pending.id);
+    if (!to) return;
+    setFlipGhost({ title: pending.title, meta: pending.meta, from: pending.from, to });
+  }, [createOpen, selectedId, visibleItems]);
+
+  useLayoutEffect(() => {
+    if (!flipGhost) return;
+    const el = flipGhostRef.current;
+    if (!el || typeof el.animate !== "function") {
+      setFlipGhost(null);
+      return;
+    }
+    const dx = flipGhost.to.left - flipGhost.from.left;
+    const dy = flipGhost.to.top - flipGhost.from.top;
+    const sx = Math.max(0.25, flipGhost.to.width / Math.max(1, flipGhost.from.width));
+    const sy = Math.max(0.4, flipGhost.to.height / Math.max(1, flipGhost.from.height));
+    const anim = el.animate(
+      [
+        { transform: "translate3d(0, 0, 0) scale(1, 1)", opacity: 0.96 },
+        { transform: `translate3d(${dx}px, ${dy}px, 0) scale(${sx}, ${sy})`, opacity: 0.14 },
+      ],
+      { duration: 300, easing: "cubic-bezier(0.23, 1, 0.32, 1)", fill: "forwards" },
+    );
+    let cancelled = false;
+    void anim.finished.catch(() => undefined).finally(() => {
+      if (!cancelled) setFlipGhost(null);
+    });
+    return () => {
+      cancelled = true;
+      anim.cancel();
+      setFlipGhost(null);
+    };
+  }, [flipGhost]);
+
+  const loadDetail = useCallback(async (id: string) => {
+    if (!bridge) return;
+    const seq = ++detailSeqRef.current;
+    setDetailError(null);
+    setActionError(null);
+    try {
+      const findUsage = (collection: string) =>
+        bridge
+          .invoke<ConsumerUsage>("tooling.consumers.find", { ref: { collection, id } })
+          .catch<ConsumerUsage>(() => ({ complete: false, users: [] }));
+      if (kind === "skill") {
+        const [data, usage] = await Promise.all([
+          bridge.invoke<SkillDetail>("ui.skills.get", { id }),
+          findUsage("tool-manager.skills"),
+        ]);
+        if (seq !== detailSeqRef.current || selectedIdRef.current !== id) return;
+        setDetail({ kind: "skill", data, usage });
+      } else if (kind === "mcp") {
+        const [data, usage] = await Promise.all([
+          bridge.invoke<McpDetail>("ui.mcp.get", { id }),
+          findUsage("tool-manager.mcp"),
+        ]);
+        if (seq !== detailSeqRef.current || selectedIdRef.current !== id) return;
+        setDetail({ kind: "mcp", data, usage });
+      } else {
+        const [data, usage] = await Promise.all([
+          bridge.invoke<CombinationRecord>("tooling.combinations.get", { id }),
+          findUsage("tool-manager.combinations"),
+        ]);
+        if (seq !== detailSeqRef.current || selectedIdRef.current !== id) return;
+        setDetail({ kind: "combination", data, usage });
+      }
+    } catch (err) {
+      if (seq !== detailSeqRef.current || selectedIdRef.current !== id) return;
+      setDetail(null);
+      setDetailError(errorText(err));
+    }
+  }, [bridge, kind]);
+
+  useEffect(() => {
+    const idChanged = selectedId !== prevLoadedIdRef.current;
+    prevLoadedIdRef.current = selectedId;
+    if (!selectedId) {
+      detailSeqRef.current += 1;
+      setDetail(null);
+      setDetailError(null);
+      setActionError(null);
+      return;
+    }
+    if (idChanged) {
+      setDetail(null);
+      setDetailError(null);
+      setActionError(null);
+    }
+    void loadDetail(selectedId);
+  }, [detailRefreshTick, loadDetail, selectedId]);
+
+  const collectionName =
+    kind === "skill" ? "tool-manager.skills" : kind === "mcp" ? "tool-manager.mcp" : "tool-manager.combinations";
+
+  const handleSaveUserTags = useCallback(
+    async (_k: ResourceKind, id: string, tags: string[]) => {
+      if (!bridge) return;
+      try {
+        await bridge.invoke("ui.userTags.save", { collection: collectionName, id, tags });
+      } catch {
+        await bridge.invoke("ui.tags.save", { collection: collectionName, id, tags });
+      }
+      await onReloadResources({ keepDetail: false });
+    },
+    [bridge, collectionName, onReloadResources],
+  );
+
+  const executeDelete = useCallback(
+    async (id: string) => {
+      if (!bridge) return;
+      const method = kind === "skill" ? "ui.skills.delete" : kind === "mcp" ? "ui.mcp.delete" : "ui.combinations.delete";
+      try {
+        await bridge.invoke(method, { id });
+        if (selectedId === id) {
+          setMobileView("list");
+          onSelectId(null);
+        }
+        await onReloadResources({ keepDetail: selectedId !== id });
+        setStatusNote(t("hand.status.deleted", "已删除。"));
+      } catch (err) {
+        setActionError(errorText(err));
+      }
+    },
+    [bridge, kind, onReloadResources, onSelectId, selectedId],
+  );
+
+  const requestDeleteWithDialog = useCallback(
+    async (id: string, name: string) => {
+      if (!bridge) return;
+      const source = (kind === "skill" ? skills : kind === "mcp" ? mcp : []).find((it) => it.id === id)?.harnessSource;
+      if (kind === "skill") {
+        onRequestConfirm({
+          title: source ? `${t("hand.action.unlink", "断开关联")} Skill「${name}」?` : `${t("hand.action.delete", "删除")} Skill「${name}」?`,
+          text: source
+            ? t("hand.detail.skillNativeText", "源文件原地保留在原 Harness 目录，支持跨引擎挂给其他 Harness、自定义身份与项目组。可自由维护下方我的标签；点击「断开关联」只移除软链，100% 不删原文件。")
+            : t("hand.form.skillEditSub", "修改后写入开放目录，正在运行的会话继续使用冻结副本。"),
+          confirmLabel: source ? t("hand.action.unlink", "断开关联") : t("hand.action.confirmDelete", "确认删除"),
+          danger: true,
+          onConfirm: () => executeDelete(id),
+        });
+        return;
+      }
+      if (kind === "combination") {
+        onRequestConfirm({
+          title: `${t("hand.action.delete", "删除")}「${name}」?`,
+          text: t("hand.form.comboGuide", "至少勾选 1 项 Skill 或 MCP；组合仅引用工具 ID，不会复制或改动原工具文件。"),
+          confirmLabel: t("hand.action.confirmDelete", "确认删除"),
+          danger: true,
+          onConfirm: () => executeDelete(id),
+        });
+        return;
+      }
+      let usage: ConsumerUsage = { complete: false, users: [] };
+      try {
+        usage = await bridge.invoke<ConsumerUsage>("tooling.consumers.find", {
+          ref: { collection: "tool-manager.mcp", id },
+        });
+      } catch {
+        usage = { complete: false, users: [] };
+      }
+      const usageLead = [
+        usage.users.length ? `${usage.users.length} (${usage.users.map((u) => u.name).join(", ")})` : "",
+        !usage.complete ? t("hand.detail.incompleteConsumers", "未能完整读取本地使用方，引用列表可能不完整。") : "",
+      ]
+        .filter(Boolean)
+        .join(" · ");
+      const leadPrefix = usageLead ? `${usageLead} · ` : "";
+      const text = source
+        ? `${leadPrefix}${t("hand.detail.mcpNativeText", "配置由原 Harness 只读映射（敏感键已自动隔离进 Vault，原配置文件一字未改），可供其他引擎跨引擎选用。点击「断开关联」只移除受管映射与 Vault 副本，绝不改原文件。")}`
+        : `${leadPrefix}${t("hand.secrets.sub", "敏感值仅加密写入本机 Vault，绝不落开放 JSON。")}`;
+      onRequestConfirm({
+        title: source ? `${t("hand.action.unlink", "断开关联")} MCP「${name}」?` : `${t("hand.action.delete", "删除")} MCP「${name}」?`,
+        text,
+        confirmLabel: source ? t("hand.action.unlink", "断开关联") : t("hand.action.confirmDelete", "确认删除"),
+        danger: true,
+        onConfirm: () => executeDelete(id),
+      });
+    },
+    [bridge, executeDelete, kind, mcp, onRequestConfirm, skills],
+  );
+
+  const handleCreateSaved = useCallback(
+    async (saved: FormSavedMeta) => {
+      const stillActive = () => createSeqRef.current === createToken && createOpenRef.current;
+      if (kind === "mcp") onMcpSaved?.();
+      if (!stillActive()) {
+        await onReloadResources({ keepDetail: true });
+        setStatusNote(t("hand.status.saved", "已保存{kind}「{title}」。", { kind: kindLabel, title: saved.title }));
+        return;
+      }
+      if (!isReducedMotionActive() && saved.sourceRect && saved.sourceRect.width > 0) {
+        pendingFlipRef.current = {
+          id: saved.id,
+          title: saved.title,
+          meta: saved.meta,
+          from: {
+            left: saved.sourceRect.left,
+            top: saved.sourceRect.top,
+            width: saved.sourceRect.width,
+            height: Math.min(saved.sourceRect.height, 84),
+          },
+        };
+      }
+      if (filter.query.trim() || Object.keys(filter.values).length > 0) {
+        setFilter((prev) => ({ query: "", values: {}, sort: prev.sort ?? "name" }));
+      }
+      await onReloadResources({
+        nextSelected: { kind, id: saved.id },
+        canSelectNext: stillActive,
+      });
+      if (!stillActive()) {
+        if (pendingFlipRef.current?.id === saved.id) pendingFlipRef.current = null;
+        setStatusNote(t("hand.status.saved", "已保存{kind}「{title}」。", { kind: kindLabel, title: saved.title }));
+        return;
+      }
+      formDirtyRef.current = false;
+      onDirtyChange(kind, false, "");
+      setCreateExiting(false);
+      setCreateOpen(false);
+      setJustCreatedId(saved.id);
+      if (justCreatedTimerRef.current !== null) window.clearTimeout(justCreatedTimerRef.current);
+      justCreatedTimerRef.current = window.setTimeout(() => {
+        justCreatedTimerRef.current = null;
+        if (pendingFlipRef.current?.id === saved.id) pendingFlipRef.current = null;
+        setJustCreatedId(null);
+      }, 550);
+      setDesktopMode((prev) => (prev === "list" ? "split" : prev));
+      setMobileView("detail");
+      setStatusNote(t("hand.status.saved", "已保存{kind}「{title}」。", { kind: kindLabel, title: saved.title }));
+      toast.push({
+        tone: "ok",
+        title: t("hand.toast.createdTitle", "{kind}已创建", { kind: kindLabel }),
+        text: t("hand.toast.createdText", "「{title}」已保存并选中，可随时维护我的标签与配置。", { title: saved.title }),
+        sound: "stamp",
+      });
+    },
+    [createToken, filter.query, filter.values, kind, kindLabel, onDirtyChange, onMcpSaved, onReloadResources, toast],
+  );
+
+  const handleEditSaved = useCallback(
+    async (saved: InlineSavedMeta) => {
+      if (kind === "mcp") onMcpSaved?.();
+      await onReloadResources({ keepDetail: true });
+      if (selectedIdRef.current === saved.id) {
+        await loadDetail(saved.id);
+      }
+      setStatusNote(t("hand.status.updated", "已更新{kind}「{title}」。", { kind: kindLabel, title: saved.title }));
+      toast.push({
+        tone: "ok",
+        title: t("hand.toast.updatedTitle", "{kind}已更新", { kind: kindLabel }),
+        text: t("hand.toast.updatedText", "「{title}」修改已保存。", { title: saved.title }),
+        sound: "knock",
+      });
+    },
+    [kind, kindLabel, loadDetail, onMcpSaved, onReloadResources, toast],
+  );
+
+  const toCard = (item: NormalizedCardItem): WorkbenchCardProps => {
+    const tags = item.userTags;
+
+    if (kind === "skill") {
+      return {
+        title: item.title,
+        meta: item.targetId,
+        status: item.warningCount
+          ? { tone: "waiting", label: t("hand.card.warnings", "{count} 提示", { count: item.warningCount }) }
+          : { tone: "ok", label: t("hand.card.ready", "就绪") },
+        badge: item.harnessSource
+          ? t("hand.card.symlinkFrom", "来自 {name} · 软链", { name: item.harnessSource.displayName })
+          : originBadgeLabel({ fromMarket: item.fromMarket }),
+        summary: item.summary,
+        tags,
+        metrics: [
+          { label: t("hand.card.metricCombos", "所属组合"), value: item.parentCount },
+          { label: t("hand.card.metricId", "标识"), value: item.targetId },
+        ],
+      };
+    }
+
+    if (kind === "mcp") {
+      return {
+        title: item.title,
+        meta: `${(item.transport ?? "stdio").toUpperCase()} · ${item.targetId}`,
+        status: { tone: "working", label: (item.transport ?? "stdio").toUpperCase() },
+        badge: item.harnessSource
+          ? t("hand.card.mappedFrom", "来自 {name} · 映射", { name: item.harnessSource.displayName })
+          : originBadgeLabel({ fromMarket: item.fromMarket }),
+        summary: item.summary,
+        tags,
+        metrics: [
+          { label: t("hand.card.metricSecrets", "凭据键"), value: item.secretCount ?? 0 },
+          { label: t("hand.card.metricCombos", "所属组合"), value: item.parentCount },
+        ],
+      };
+    }
+
+    return {
+      title: item.title,
+      meta: t("hand.card.toolsCount", "{count} 项工具", { count: item.itemCount ?? 0 }),
+      status: item.missingCount
+        ? { tone: "waiting", label: t("hand.card.missingCount", "缺 {count} 项", { count: item.missingCount }) }
+        : { tone: "ok", label: t("hand.card.itemsCount", "{count} 项", { count: item.itemCount ?? 0 }) },
+      badge: originBadgeLabel({ fromMarket: item.fromMarket }),
+      summary: item.summary,
+      tags,
+      metrics: [
+        { label: "Skill", value: item.skillCount ?? 0 },
+        { label: "MCP", value: item.mcpCount ?? 0 },
+      ],
+    };
+  };
+
+  const kindErrors = useMemo(
+    () => catalogErrors.filter((e) => e.kind === kind),
+    [catalogErrors, kind],
+  );
+  const activeDetail =
+    effectiveSelectedId && detail && detail.data.id === effectiveSelectedId ? detail : null;
+
+  const detailSwapKey = createOpen
+    ? `${kind}:create:${createToken}`
+    : effectiveSelectedId
+      ? `${kind}:${effectiveSelectedId}`
+      : "empty";
+
+  const renderDetailPane = () => {
+    if (createOpen) {
+      if (kind === "skill") {
+        return (
+          <SkillFormPane
+            key={`create-skill:${createToken}`}
+            allTags={allTags}
+            exiting={createExiting}
+            onBack={tier === "mobile" ? requestCancelCreate : undefined}
+            onCancel={requestCancelCreate}
+            onDirtyChange={handleCreateDirtyChange}
+            onPreviewChange={setDraftPreview}
+            onSaved={handleCreateSaved}
+          />
+        );
+      }
+      if (kind === "mcp") {
+        return (
+          <McpFormPane
+            key={`create-mcp:${createToken}`}
+            allTags={allTags}
+            exiting={createExiting}
+            onBack={tier === "mobile" ? requestCancelCreate : undefined}
+            onCancel={requestCancelCreate}
+            onDirtyChange={handleCreateDirtyChange}
+            onPreviewChange={setDraftPreview}
+            onSaved={handleCreateSaved}
+          />
+        );
+      }
+      return (
+        <CombinationFormPane
+          key={`create-combo:${createToken}`}
+          allTags={allTags}
+          skills={skills}
+          mcp={mcp}
+          exiting={createExiting}
+          onBack={tier === "mobile" ? requestCancelCreate : undefined}
+          onCancel={requestCancelCreate}
+          onDirtyChange={handleCreateDirtyChange}
+          onPreviewChange={setDraftPreview}
+          onSaved={handleCreateSaved}
+        />
+      );
+    }
+
+    if (effectiveSelectedId) {
+      if (detailError) {
+        return (
+          <div style={{ padding: 20 }}>
+            <Notice tone="error" text={detailError} />
+          </div>
+        );
+      }
+      if (!activeDetail) return null;
+      return (
+        <ResourceDetail
+          key={`${activeDetail.kind}:${activeDetail.data.id}:${discardSignal}`}
+          detail={activeDetail}
+          active={active}
+          justCreated={justCreatedId === activeDetail.data.id}
+          skills={skills}
+          mcp={mcp}
+          combinations={combinations}
+          allTags={allTags}
+          actionError={actionError}
+          harnessRefreshTick={harnessRefreshTick}
+          mcpSecretsResetTick={mcpSecretsResetTick}
+          onBack={tier === "mobile" ? () => setMobileView("list") : undefined}
+          onDirtyChange={handleEditDirtyChange}
+          onSaved={handleEditSaved}
+          onJump={onJump}
+          onJumpHarnessTab={onJumpHarnessTab}
+          onRefreshCurrentMcp={async (mcpId) => {
+            if (selectedIdRef.current === mcpId) await loadDetail(mcpId);
+          }}
+          onSaveUserTags={handleSaveUserTags}
+          onOpenPublish={onOpenPublish}
+          onDeleteSkill={(id, name) => void requestDeleteWithDialog(id, name)}
+          onDeleteMcp={(id, name) => void requestDeleteWithDialog(id, name)}
+          onDeleteCombo={(id, name) => void requestDeleteWithDialog(id, name)}
+          onLaunchCombo={onLaunchCombo}
+        />
+      );
+    }
+
+    return (
+      <div className="hand-empty-center">
+        <EmptyState
+          center
+          title={meta.emptyTitle}
+          text={meta.emptyText}
+          actions={
+            <Button size="small" variant="primary" onClick={openCreatePane}>
+              {meta.createLabel}
+            </Button>
+          }
+        />
+      </div>
+    );
+  };
+
+  const builtinMcpCount = builtinMcps?.length ?? 0;
+  const listCountLabel =
+    kind === "mcp" && builtinMcpCount > 0
+      ? visibleItems.length === items.length
+        ? `${items.length}+${builtinMcpCount}`
+        : `${visibleItems.length}/${items.length}+${builtinMcpCount}`
+      : visibleItems.length === items.length
+        ? String(items.length)
+        : `${visibleItems.length}/${items.length}`;
+
+  return (
+    <>
+      <div className="paper-scroll-body hand-panel-body hand-panel-body--workbench">
+        <div className="sp-instrument hand-instrument">
+          <ListDetailLayout
+            workbench
+            persistKey={`hikoo.split.hand.${kind}`}
+            resizable
+            snapDistance={120}
+            splitShare={tier === "tablet" ? 41 : 34}
+            mode={desktopMode}
+            onModeChange={setDesktopMode}
+            mobileView={mobileView}
+            detailSwapKey={detailSwapKey}
+            listTitle={meta.title}
+            listCount={listCountLabel}
+            listActions={
+              <>
+                <Button
+                  size="small"
+                  variant="quiet"
+                  iconOnly
+                  data-action="refresh"
+                  aria-label={t("hand.action.refreshList", "刷新{title}", { title: meta.title })}
+                  title={t("hand.action.refreshList", "刷新{title}", { title: meta.title })}
+                  onClick={() => void onReloadResources({ keepDetail: true })}
+                >
+                  <svg className="icon" aria-hidden="true"><use href="#i-refresh" /></svg>
+                </Button>
+                <Button size="small" variant="primary" data-action={`create-${kind}`} onClick={openCreatePane}>
+                  {meta.createLabel}
+                </Button>
+              </>
+            }
+            listToolbar={
+              <FilterBar
+                state={filter}
+                onChange={setFilter}
+                fields={filterFields}
+                sorts={sorts}
+                resultCount={visibleItems.length + visibleBuiltinMcps.length}
+                searchPlaceholder={meta.searchPlaceholder}
+                density={density}
+                onDensityChange={setDensity}
+              />
+            }
+            list={
+              resourceError ? (
+                <div className="hand-list-notice"><Notice tone="error" text={resourceError} /></div>
+              ) : (
+                <div ref={listWrapRef} className="hand-list-wrap">
+                  {kindErrors.length > 0 && (
+                    <div className="hand-list-notice">
+                      <Notice
+                        tone="warn"
+                        title={t("hand.status.catalogErrors", "有 {count} 个资源文件读取异常", { count: kindErrors.length })}
+                        text={kindErrors.map((e) => `${e.file}: ${e.message}`).join("；")}
+                      />
+                    </div>
+                  )}
+                  {visibleBuiltinMcps.length > 0 && (
+                    <>
+                      <BuiltinMcpSection items={visibleBuiltinMcps} />
+                      <div className="hand-custom-section-head">
+                        <span className="hand-custom-section-title">
+                          {t("hand.builtinMcp.customSectionTitle", "自定义 MCP")}
+                        </span>
+                        <span className="hand-builtin-count">{visibleItems.length}</span>
+                      </div>
+                    </>
+                  )}
+                  <WorkbenchList
+                    items={visibleItems}
+                    getKey={(item) => item.id}
+                    card={toCard}
+                    selectedKey={createOpen ? null : effectiveSelectedId}
+                    justCreatedKey={justCreatedId}
+                    density={density}
+                    ariaLabel={meta.title}
+                    draft={
+                      createOpen ? (
+                        <PaperDraftCard
+                          title={draftPreview.title}
+                          meta={draftPreview.meta}
+                          exiting={createExiting}
+                          onClick={() => {
+                            setDesktopMode((prev) => (prev === "list" ? "split" : prev));
+                            setMobileView("detail");
+                          }}
+                        />
+                      ) : undefined
+                    }
+                    onOpen={(item) => {
+                      if (!createOpen && selectedId === item.id) {
+                        setMobileView("detail");
+                        setDesktopMode((prev) => (prev === "list" ? "split" : prev));
+                        return;
+                      }
+                      guardUnsavedThen(() => {
+                        const openTarget = () => {
+                          setJustCreatedId(null);
+                          setMobileView("detail");
+                          setDesktopMode((prev) => (prev === "list" ? "split" : prev));
+                          if (selectedId !== item.id) onSelectId(item.id);
+                        };
+                        if (createOpen) closeCreatePane(openTarget);
+                        else openTarget();
+                      });
+                    }}
+                    empty={
+                      items.length > 0 ? (
+                        <EmptyState
+                          center
+                          title={t("hand.status.emptyMatch", "没有匹配的 {title}", { title: meta.title })}
+                          text={t("hand.status.emptyMatchText", "试试清空搜索词或调整筛选条件。")}
+                        />
+                      ) : (
+                        <EmptyState
+                          center
+                          title={t("hand.status.emptyNone", "暂无 {title}", { title: meta.title })}
+                          text={t("hand.status.emptyNoneText", "点击上方「{action}」添加第一项资源。", { action: meta.createLabel })}
+                        />
+                      )
+                    }
+                  />
+                </div>
+              )
+            }
+            detail={renderDetailPane()}
+          />
+        </div>
+      </div>
+      <div className="hand-statusbar-wrap">
+        <StatusBar
+          start={
+            <>
+              <span>{`${skills.length} ${t("hand.kind.skill", "Skill")}`}</span>
+              <span>
+                {builtinMcpCount > 0
+                  ? t("hand.status.mcpWithBuiltin", "MCP {custom}（内置 {builtin}）", {
+                      custom: mcp.length,
+                      builtin: builtinMcpCount,
+                    })
+                  : `${mcp.length} ${t("hand.kind.mcp", "MCP")}`}
+              </span>
+              <span>{`${combinations.length} ${t("hand.kind.comboShort", "组合")}`}</span>
+              {statusNote && <span>{statusNote}</span>}
+            </>
+          }
+          end={<span className="hand-status-end">{t("hand.status.vaultSync", "开放目录与本机 Vault 隔离同步")}</span>}
+          clock={lastSync}
+          clockLabel={t("hand.status.syncClock", "同步时间")}
+        />
+      </div>
+      {flipGhost &&
+        typeof document !== "undefined" &&
+        createPortal(
+          <div
+            ref={flipGhostRef}
+            style={{
+              position: "fixed",
+              left: `${flipGhost.from.left}px`,
+              top: `${flipGhost.from.top}px`,
+              width: `${flipGhost.from.width}px`,
+              height: `${flipGhost.from.height}px`,
+              zIndex: 2050,
+              pointerEvents: "none",
+              transformOrigin: "top left",
+              willChange: "transform, opacity",
+            }}
+          >
+            <PaperDraftCard
+              ghost
+              variant={density}
+              title={flipGhost.title}
+              meta={flipGhost.meta}
+              style={{ position: "static", width: "100%", height: "100%" }}
+            />
+          </div>,
+          document.body,
+        )}
+    </>
+  );
+}

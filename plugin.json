@@ -1,0 +1,45 @@
+{
+  "manifestVersion": 1,
+  "protocolMajor": 1,
+  "id": "hikoo.hand-of-ai",
+  "name": "AI之手 · Hand of AI",
+  "version": "0.3.33",
+  "description": "Manage open Skills, MCP servers and combinations.",
+  "kind": "composite",
+  "privileges": [
+    "tooling",
+    "harness",
+    "avatar"
+  ],
+  "capabilities": [
+    {
+      "name": "tooling",
+      "version": 2,
+      "methods": [
+        "tooling.items.list",
+        "tooling.items.get",
+        "tooling.combinations.list",
+        "tooling.combinations.get",
+        "tooling.resolve",
+        "tooling.consumers.targets",
+        "tooling.consumers.layers",
+        "tooling.consumers.find",
+        "market.skills.export",
+        "market.skills.apply",
+        "market.mcps.export",
+        "market.mcps.apply"
+      ]
+    }
+  ],
+  "entry": {
+    "module": "./dist/index.js"
+  },
+  "ui": {
+    "entry": "ui/index.html",
+    "title": "AI之手 · Hand of AI",
+    "modes": [
+      "embedded",
+      "standalone"
+    ]
+  }
+}
