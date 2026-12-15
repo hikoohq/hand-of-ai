@@ -9,7 +9,7 @@ export type { HarnessAssetSource };
 
 export const PLUGIN_ID = "hikoo.hand-of-ai" as const;
 export const PLUGIN_NAME = "AI之手 · Hand of AI" as const;
-export const PLUGIN_VERSION = "0.3.33" as const;
+export const PLUGIN_VERSION = "0.1.0-beta.1" as const;
 
 export const TOOLING_CAPABILITY = "tooling" as const;
 export const TOOLING_CAPABILITY_VERSION = 2 as const;
