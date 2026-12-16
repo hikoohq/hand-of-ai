@@ -107,6 +107,14 @@ const HAND_MESSAGES: MessageBundle = {
   "hand.card.warnings": { "zh-CN": "{count} 提示", en: "{count} notes" },
   "hand.card.symlinkFrom": { "zh-CN": "来自 {name} · 软链", en: "From {name} · Symlink" },
   "hand.card.mappedFrom": { "zh-CN": "来自 {name} · 映射", en: "From {name} · Mapped" },
+  "hand.card.symlinkTooltip": {
+    "zh-CN": "来自 {name} · 软链，跟随原目录实时同步",
+    en: "From {name} · Symlink, synced live with source directory",
+  },
+  "hand.card.mappedTooltip": {
+    "zh-CN": "来自 {name} · 映射，只读跟随原引擎配置",
+    en: "From {name} · Mapped, read-only mirror of engine config",
+  },
   "hand.card.secretsCount": { "zh-CN": "{count} 密钥", en: "{count} secrets" },
   "hand.card.missingCount": { "zh-CN": "缺 {count} 项", en: "{count} missing" },
   "hand.card.toolsCount": { "zh-CN": "{count} 项工具", en: "{count} tools" },

@@ -1,3 +1,4 @@
+import { stripHarnessDisplaySuffix } from "@hikoo-core/ai-weaver-ui";
 import { buildOriginFilterField, type FilterField, type FilterSortOption, type FilterState } from "@hikoo-core/ai-weaver-ui/react";
 import {
   fieldOf,
@@ -27,6 +28,25 @@ export interface NormalizedCardItem {
   missingCount?: number;
   searchText: string;
   combo?: CombinationRecord;
+}
+
+const TRAILING_HARNESS_MODE_SUFFIX = /\s*[（(]\s*(?:desktop|cli|app|ide|desktop\s*\/\s*cli|cli\s*\/\s*desktop)\s*[)）]\s*$/i;
+const TRAILING_CLI_WORD = /\s+(?:agent\s+cli|cli)$/i;
+
+/**
+ * Produces a concise engine display name for compact card origin badges
+ * (e.g. "Antigravity (Desktop)" -> "Antigravity", "Cursor Agent CLI" -> "Cursor",
+ * "OpenCode CLI" -> "OpenCode", "Claude Code" -> "Claude Code").
+ * Full original display name is always shown in the hover PaperTooltip.
+ */
+export function compactHarnessBadgeName(displayName: string): string {
+  const raw = displayName.trim();
+  if (!raw) return "";
+  let clean = stripHarnessDisplaySuffix(raw);
+  clean = clean.replace(TRAILING_HARNESS_MODE_SUFFIX, "").trim();
+  const withoutCli = clean.replace(TRAILING_CLI_WORD, "").trim();
+  if (withoutCli) clean = withoutCli;
+  return clean || raw;
 }
 
 export function getSortsByKind(kind: ResourceKind): readonly FilterSortOption[] {

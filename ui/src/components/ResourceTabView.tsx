@@ -22,6 +22,7 @@ import {
 } from "@hikoo-core/ai-weaver-ui/react";
 import {
   buildCatalogFilterFields,
+  compactHarnessBadgeName,
   filterAndSortCatalogItems,
   getSortsByKind,
   getTabMeta,
@@ -80,6 +81,27 @@ function defaultDraftPreview(kind: ResourceKind): DraftPreview {
     meta: t("hand.draft.comboMeta", "{count} 项工具 · 待保存", { count: 0 }),
   };
 }
+
+const SYMLINK_BADGE_ICON = (
+  <span className="paper-card-badge-icon" aria-hidden="true">
+    <svg viewBox="0 0 16 16">
+      <path d="M6.7 9.3 9.3 6.7" />
+      <path d="M8.6 10.6 7.2 12a2.6 2.6 0 1 1-3.7-3.7l1.4-1.4" />
+      <path d="M7.4 5.4 8.8 4a2.6 2.6 0 0 1 3.7 3.7l-1.4 1.4" />
+    </svg>
+  </span>
+);
+
+const MAPPED_BADGE_ICON = (
+  <span className="paper-card-badge-icon" aria-hidden="true">
+    <svg viewBox="0 0 16 16">
+      <circle cx="3.5" cy="8" r="1.75" />
+      <circle cx="12.5" cy="8" r="1.75" />
+      <path d="M5.5 8h5" />
+      <path d="M8.8 6.1 10.7 8l-1.9 1.9" />
+    </svg>
+  </span>
+);
 
 export interface ResourceTabViewProps {
   kind: ResourceKind;
@@ -630,15 +652,30 @@ export function ResourceTabView({
     const tags = item.userTags;
 
     if (kind === "skill") {
+      const sourceName = item.harnessSource?.displayName;
+      const shortName = sourceName ? compactHarnessBadgeName(sourceName) : "";
+      const symlinkAria = sourceName
+        ? t("hand.card.symlinkFrom", "来自 {name} · 软链", { name: sourceName })
+        : undefined;
       return {
         title: item.title,
         meta: item.targetId,
         status: item.warningCount
           ? { tone: "waiting", label: t("hand.card.warnings", "{count} 提示", { count: item.warningCount }) }
           : { tone: "ok", label: t("hand.card.ready", "就绪") },
-        badge: item.harnessSource
-          ? t("hand.card.symlinkFrom", "来自 {name} · 软链", { name: item.harnessSource.displayName })
-          : originBadgeLabel({ fromMarket: item.fromMarket }),
+        badge: sourceName ? (
+          <>
+            {SYMLINK_BADGE_ICON}
+            <span className="paper-card-badge-text" aria-label={symlinkAria}>
+              {shortName}
+            </span>
+          </>
+        ) : (
+          originBadgeLabel({ fromMarket: item.fromMarket })
+        ),
+        badgeTooltip: sourceName
+          ? t("hand.card.symlinkTooltip", "来自 {name} · 软链，跟随原目录实时同步", { name: sourceName })
+          : undefined,
         summary: item.summary,
         tags,
         metrics: [
@@ -649,13 +686,28 @@ export function ResourceTabView({
     }
 
     if (kind === "mcp") {
+      const sourceName = item.harnessSource?.displayName;
+      const shortName = sourceName ? compactHarnessBadgeName(sourceName) : "";
+      const mappedAria = sourceName
+        ? t("hand.card.mappedFrom", "来自 {name} · 映射", { name: sourceName })
+        : undefined;
       return {
         title: item.title,
         meta: `${(item.transport ?? "stdio").toUpperCase()} · ${item.targetId}`,
         status: { tone: "working", label: (item.transport ?? "stdio").toUpperCase() },
-        badge: item.harnessSource
-          ? t("hand.card.mappedFrom", "来自 {name} · 映射", { name: item.harnessSource.displayName })
-          : originBadgeLabel({ fromMarket: item.fromMarket }),
+        badge: sourceName ? (
+          <>
+            {MAPPED_BADGE_ICON}
+            <span className="paper-card-badge-text" aria-label={mappedAria}>
+              {shortName}
+            </span>
+          </>
+        ) : (
+          originBadgeLabel({ fromMarket: item.fromMarket })
+        ),
+        badgeTooltip: sourceName
+          ? t("hand.card.mappedTooltip", "来自 {name} · 映射，只读跟随原引擎配置", { name: sourceName })
+          : undefined,
         summary: item.summary,
         tags,
         metrics: [
