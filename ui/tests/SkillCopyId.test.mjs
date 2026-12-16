@@ -81,6 +81,8 @@ test("SkillDetailView renders a lightweight copy-ID button next to targetId for 
   assert.match(editableHtml, /data-action="copy-skill-id"/);
   assert.match(editableHtml, /复制标识/);
   assert.match(editableHtml, /value="ui-polish-kit"/);
+  assert.match(editableHtml, /data-page-save-bar="true"/);
+  assert.doesNotMatch(editableHtml, /spc-save-bar|spc-pill/);
 
   const readonlyHtml = renderSkill({
     id: "skill-2",
@@ -99,4 +101,6 @@ test("SkillDetailView renders a lightweight copy-ID button next to targetId for 
   assert.match(readonlyHtml, /data-action="copy-skill-id"/);
   assert.match(readonlyHtml, /复制标识/);
   assert.match(readonlyHtml, /claude-native-skill/);
+  assert.match(readonlyHtml, /data-page-save-bar="true"/);
+  assert.doesNotMatch(readonlyHtml, /spc-save-bar|spc-pill/);
 });

@@ -74,27 +74,49 @@ test("Skills, MCPs and combinations support CRUD, tags and resolution", async (t
   assert.deepEqual(await ui("mcp.save", { id: mcp.id, document }), { id: mcp.id });
   const detail = await ui<{ env: unknown[]; harnessSource?: HarnessAssetSource }>("mcp.get", { id: mcp.id });
   assert.deepEqual([detail.env, detail.harnessSource], [[], source]);
-  const combo = await ui<{ id: string; userTags: string[] }>("combinations.save", { name: "Core Kit", items: [skill, mcp], userTags: ["kit"] });
+  const nativeMcpFile = join(home, "mcp", mcp.id + ".json"), nativeMcpBefore = await readFile(nativeMcpFile, "utf8");
+  await ui("skills.save", { id: skill.id, userTags: ["skill-tag"] });
+  await ui("mcp.save", { id: mcp.id, userTags: ["mcp-tag"] });
+  assert.deepEqual((await ui<{ userTags: string[] }>("skills.get", { id: skill.id })).userTags, ["skill-tag"]);
+  assert.deepEqual((await ui<{ userTags: string[] }>("mcp.get", { id: mcp.id })).userTags, ["mcp-tag"]);
+  assert.equal(await readFile(sidecar, "utf8"), beforeTags);
+  assert.equal(await readFile(nativeMcpFile, "utf8"), nativeMcpBefore);
+  const combo = await ui<{ id: string; revision: string; userTags: string[] }>("combinations.save", { name: "Core Kit", items: [skill, mcp], userTags: ["kit"] });
   await assert.rejects(() => ui("combinations.save", { ...combo, expectedRevision: "stale", name: "Updated Kit", items: [skill] }), { code: "CONFLICT" });
+  const updated = await ui<{ name: string; userTags: string[] }>("combinations.save", {
+    id: combo.id, expectedRevision: combo.revision, name: "Updated Kit", items: [skill, mcp], userTags: ["updated"],
+  });
+  assert.deepEqual([updated.name, updated.userTags], ["Updated Kit", ["updated"]]);
   const layer = { label: "identity", refs: [{ collection: COLLECTIONS.COMBINATIONS, id: combo.id }] };
   const result = await methods["tooling.resolve"]({ layers: [layer] }, externalPlugin) as ResolveResult;
   assert.deepEqual([combo.userTags, result.issues, result.tools.map(tool => tool.targetKey).sort()], [["kit"], [], ["mcp:gh-mcp", "skill:review-skill"]]);
-  const blocked = { code: "FAILED_PRECONDITION" };
+  const blocked = { code: "FAILED_PRECONDITION", details: { code: "HARNESS_ASSET_READONLY" } };
   await assert.rejects(() => ui("skills.update", { ...review, id: skill.id }), blocked);
-  await assert.rejects(() => ui("mcp.save", { ...config, id: mcp.id }), blocked);
+  await assert.rejects(() => ui("skills.save", { id: skill.id, name: "Changed", userTags: [] }), blocked);
+  await assert.rejects(() => ui("mcp.save", { ...config, id: mcp.id, clearSecretKeys: [], userTags: [] }), blocked);
   assert.equal(await ui("mcp.delete", { id: mcp.id }), true);
   assert.deepEqual(tagWrites.at(-1), { method: "tags.remove", params: { kind: "mcp", id: mcp.id } });
   assert.deepEqual(calls, [{ method: "harnesses.unlinkNativeAsset", params: { kind: "mcp", id: mcp.id } }]);
 });
 test("MCP credentials stay in Vault and obsolete keys are deleted", async (t) => {
   const id = "test-mcp", value = "vault-only-fixture";
+  const vault = new Map<string, string>();
+  let rejectNextWrite = false;
   const { home, ui, list, calls } = await setup(t, async ({ method, params }, home) => {
+    const key = String(params.key);
     if (method === "mcp.secrets.set") {
       const persisted = await readFile(join(home, "mcp", id + ".json"), "utf8");
-      assert.ok(persisted.includes("mcp/" + id + "/" + params.key));
-      assert.ok(!persisted.includes(value) && !Object.hasOwn(JSON.parse(persisted), "secretValues"));
+      assert.ok(persisted.includes("mcp/" + id + "/" + key));
+      assert.ok(!persisted.includes(String(params.value)) && !Object.hasOwn(JSON.parse(persisted), "secretValues"));
+      if (rejectNextWrite) { rejectNextWrite = false; throw unavailable("Vault write failed."); }
+      vault.set(key, String(params.value));
     }
-    if (method === "mcp.secrets.status") return [{ key: "TOKEN", configured: true }, { key: "OLD", configured: false }];
+    if (method === "mcp.secrets.read") {
+      if (!vault.has(key)) throw failedPrecondition("Credential not configured.");
+      return { value: vault.get(key) };
+    }
+    if (method === "mcp.secrets.delete") vault.delete(key);
+    if (method === "mcp.secrets.status") return (params.keys as string[]).map(key => ({ key, configured: vault.has(key) }));
     return true;
   });
   const config = { name: "Example", transport: "stdio", command: "npx", args: ["-y", "", "mcp"] };
@@ -102,11 +124,14 @@ test("MCP credentials stay in Vault and obsolete keys are deleted", async (t) =>
   const file = join(home, "mcp", id + ".json");
   const before = await readFile(file, "utf8"), document = JSON.parse(before);
   assert.equal(document.cwd, join(homedir(), "mcp-work"));
-  for (const [bad, pattern] of [[{ secretValues: { OTHER: value } }], [{ cwd: "./rel", env: [] }, /绝对路径/], [{ cwd: "~other/dir", env: [] }, /绝对路径/]] as const)
+  for (const [bad, pattern] of [[{ secretValues: { OTHER: value } }], [{ clearSecretKeys: ["OTHER"] }],
+    [{ clearSecretKeys: ["TOKEN"], secretValues: { TOKEN: value } }], [{ cwd: "./rel", env: [] }, /绝对路径/],
+    [{ cwd: "~other/dir", env: [] }, /绝对路径/]] as const)
     await assert.rejects(() => ui("mcp.save", { ...config, id, ...bad }), { code: "INVALID_ARGUMENT", ...(pattern ? { message: pattern } : {}) });
   assert.equal(await readFile(file, "utf8"), before);
   document.env.REGION = "local";
-  await writeFile(file, JSON.stringify({ ...document, "x-hikoo-market": true, categories: ["工程"] }));
+  const adopted = { ...document, "x-hikoo-market": true, categories: ["工程"] };
+  await writeFile(file, JSON.stringify(adopted));
   const [mcp] = (await list(COLLECTIONS.MCP, ["vault"])).items;
   const { transport, endpoint, bindingCount, secretCount } = Object.fromEntries(mcp.fields.map(({ id, value }) => [id, value]));
   assert.deepEqual({ transport, endpoint, bindingCount, secretCount }, {
@@ -119,13 +144,42 @@ test("MCP credentials stay in Vault and obsolete keys are deleted", async (t) =>
     { key: "REGION", secret: false, configured: true, hint: "公开值", publicValue: "local" },
   ]);
   assert.deepEqual(calls.at(-1), { method: "mcp.secrets.status", params: { mcpId: id, keys: ["TOKEN", "OLD"] } });
-  await ui("mcp.save", { ...config, id, cwd: "  ", env: ["TOKEN"] });
+  const draft = { ...config, id, name: "Updated", cwd: "  ", env: ["TOKEN", "NEW"], clearSecretKeys: ["TOKEN"],
+    secretValues: { NEW: "replacement-secret" }, userTags: ["updated"] };
+  rejectNextWrite = true;
+  await assert.rejects(() => ui("mcp.save", draft), { code: "UNAVAILABLE" });
+  assert.deepEqual(JSON.parse(await readFile(file, "utf8")), adopted);
+  assert.deepEqual([...vault], [["TOKEN", value]]);
+  assert.deepEqual((await ui<{ userTags: string[] }>("mcp.get", { id })).userTags, ["vault"]);
+  await ui("mcp.save", draft);
   assert.equal(JSON.parse(await readFile(file, "utf8")).cwd, undefined);
+  const saved = await ui<{ env: { key: string; configured: boolean }[]; userTags: string[] }>("mcp.get", { id });
+  assert.deepEqual([saved.env.filter(row => row.key !== "REGION").map(row => [row.key, row.configured]), saved.userTags],
+    [[["TOKEN", false], ["NEW", true]], ["updated"]]);
   await ui("mcp.save", { id, name: config.name, transport: "http", url: "https://example.invalid/mcp", cwd: "./ignored" });
-  assert.deepEqual(calls.slice(2), ["OLD", "TOKEN"].map((key) => ({ method: "mcp.secrets.delete", params: { mcpId: id, key } })));
+  assert.deepEqual([...vault], []);
   assert.deepEqual((await ui<{ marketCategories: string[] }>("mcp.get", { id })).marketCategories, ["工程"]);
   assert.equal(await ui("mcp.delete", { id }), true);
   assert.deepEqual(calls.at(-1)?.method, "mcp.remove");
+});
+
+test("the combined Skill save stages content and tags together", async t => {
+  let rejectTags = false;
+  const { ui, methods } = await setup(t, ({ method }) => {
+    if (rejectTags && method === "tags.set") throw unavailable("Tag store unavailable.");
+  });
+  const id = "review", create = { create: true, id, content: "First", userTags: ["initial"] };
+  await assert.rejects(async () => methods["ui.skills.save"](create, externalPlugin), { code: "FORBIDDEN" });
+  await ui("skills.save", create);
+  const get = () => ui<{ content: string; userTags: string[] }>("skills.get", { id });
+  rejectTags = true;
+  await assert.rejects(() => ui("skills.save", { id, content: "Later", userTags: ["changed"] }), { code: "UNAVAILABLE" });
+  const previous = await get();
+  assert.deepEqual([previous.content.endsWith("First"), previous.userTags], [true, ["initial"]]);
+  rejectTags = false;
+  await ui("skills.save", { id, content: "Later", userTags: ["changed"] });
+  const saved = await get();
+  assert.deepEqual([saved.content.endsWith("Later"), saved.userTags], [true, ["changed"]]);
 });
 test("MCP management is own-UI only and an unconfigured secret returns null", async (t) => {
   const { methods, ui, calls } = await setup(t, () => { throw failedPrecondition("Credential not configured."); });

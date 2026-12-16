@@ -475,22 +475,6 @@ export function ResourceTabView({
     void loadDetail(selectedId);
   }, [detailRefreshTick, loadDetail, selectedId]);
 
-  const collectionName =
-    kind === "skill" ? "tool-manager.skills" : kind === "mcp" ? "tool-manager.mcp" : "tool-manager.combinations";
-
-  const handleSaveUserTags = useCallback(
-    async (_k: ResourceKind, id: string, tags: string[]) => {
-      if (!bridge) return;
-      try {
-        await bridge.invoke("ui.userTags.save", { collection: collectionName, id, tags });
-      } catch {
-        await bridge.invoke("ui.tags.save", { collection: collectionName, id, tags });
-      }
-      await onReloadResources({ keepDetail: false });
-    },
-    [bridge, collectionName, onReloadResources],
-  );
-
   const executeDelete = useCallback(
     async (id: string) => {
       if (!bridge) return;
@@ -787,7 +771,6 @@ export function ResourceTabView({
           onRefreshCurrentMcp={async (mcpId) => {
             if (selectedIdRef.current === mcpId) await loadDetail(mcpId);
           }}
-          onSaveUserTags={handleSaveUserTags}
           onOpenPublish={onOpenPublish}
           onDeleteSkill={(id, name) => void requestDeleteWithDialog(id, name)}
           onDeleteMcp={(id, name) => void requestDeleteWithDialog(id, name)}

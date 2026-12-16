@@ -5,7 +5,6 @@ import {
   Field,
   LightDialog,
   Notice,
-  SaveBoundaryPill,
   StatusBadge,
   usePaperToast,
   useUiBridge,
@@ -20,7 +19,7 @@ import {
 import { t } from "../i18n.js";
 import { McpTargetPanel } from "./McpTargetPanel.js";
 
-type ScopedBindingRow = McpBindingRow & { scopeKind: "env" | "header" };
+export type ScopedBindingRow = McpBindingRow & { scopeKind: "env" | "header" };
 
 function headerHint(row?: ScopedBindingRow) {
   if (!row || row.scopeKind !== "header" || row.secret === false) return undefined;
@@ -36,6 +35,12 @@ export interface McpSecretsPanelProps {
   mcp: McpDetail;
   active: boolean;
   readOnly?: boolean;
+  dirty?: boolean;
+  draftBindings?: readonly ScopedBindingRow[];
+  secretDrafts?: Readonly<Record<string, string>>;
+  clearSecretKeys?: readonly string[];
+  onSetSecretDraft?: (key: string, value: string | null) => void;
+  onToggleClearSecret?: (key: string, clear: boolean) => void;
   harnessRefreshTick: number;
   secretsResetTick?: number;
   pendingCheck?: boolean;
@@ -48,6 +53,12 @@ export function McpSecretsPanel({
   mcp,
   active,
   readOnly = false,
+  dirty = false,
+  draftBindings,
+  secretDrafts = {},
+  clearSecretKeys = [],
+  onSetSecretDraft,
+  onToggleClearSecret,
   harnessRefreshTick,
   secretsResetTick = 0,
   pendingCheck = false,
@@ -64,7 +75,6 @@ export function McpSecretsPanel({
   const [editingKey, setEditingKey] = useState<string | null>(null);
   const [editDraft, setEditDraft] = useState("");
   const [editShowPlain, setEditShowPlain] = useState(false);
-  const [confirmClearKey, setConfirmClearKey] = useState<string | null>(null);
   const [busyKey, setBusyKey] = useState<string | null>(null);
 
   const revealEpochRef = useRef(0);
@@ -74,16 +84,23 @@ export function McpSecretsPanel({
   mcpIdRef.current = mcp.id;
 
   const allBindings = useMemo<ScopedBindingRow[]>(
-    () => [
-      ...mcp.env.map((r) => ({ ...r, scopeKind: "env" as const })),
-      ...mcp.headers.map((r) => ({ ...r, scopeKind: "header" as const })),
-    ],
-    [mcp.env, mcp.headers],
+    () =>
+      draftBindings
+        ? [...draftBindings]
+        : [
+            ...mcp.env.map((r) => ({ ...r, scopeKind: "env" as const })),
+            ...mcp.headers.map((r) => ({ ...r, scopeKind: "header" as const })),
+          ],
+    [draftBindings, mcp.env, mcp.headers],
   );
-  const editingHint = headerHint(allBindings.find(row => row.key === editingKey));
+  const clearSet = useMemo(() => new Set(clearSecretKeys), [clearSecretKeys]);
+  const editingHint = headerHint(allBindings.find((row) => row.key === editingKey));
   const missingSecretKeys = useMemo(
-    () => allBindings.filter((r) => r.secret !== false && !r.configured).map((r) => r.key),
-    [allBindings],
+    () =>
+      [...mcp.env, ...mcp.headers]
+        .filter((r) => r.secret !== false && !r.configured)
+        .map((r) => r.key),
+    [mcp.env, mcp.headers],
   );
 
   useEffect(() => () => {
@@ -97,7 +114,6 @@ export function McpSecretsPanel({
     setEditingKey(null);
     setEditDraft("");
     setEditShowPlain(false);
-    setConfirmClearKey(null);
     setBusyKey(null);
   }, [mcp.id]);
 
@@ -109,7 +125,6 @@ export function McpSecretsPanel({
       setEditingKey(null);
       setEditDraft("");
       setEditShowPlain(false);
-      setConfirmClearKey(null);
       setBusyKey(null);
     }
   }, [active]);
@@ -122,7 +137,6 @@ export function McpSecretsPanel({
     setEditingKey(null);
     setEditDraft("");
     setEditShowPlain(false);
-    setConfirmClearKey(null);
     setBusyKey(null);
   }, [secretsResetTick]);
 
@@ -167,71 +181,29 @@ export function McpSecretsPanel({
     }
   };
 
-  const handleSaveSecret = async (key: string) => {
-    if (!bridge || busyKey || readOnly) return;
+  const handleStageSecret = (key: string) => {
+    if (readOnly) return;
     if (!editDraft.trim()) {
       toast.push({ tone: "error", text: t("hand.secrets.emptyErr", "请输入「{key}」的非空密钥值。", { key }) });
       return;
     }
-    const reqMcpId = mcp.id;
-    revealEpochRef.current += 1;
-    const epoch = revealEpochRef.current;
-    setBusyKey(`save:${key}`);
-    try {
-      await bridge.invoke("ui.mcp.secrets.set", { id: reqMcpId, key, value: editDraft });
-      if (epoch !== revealEpochRef.current || mcpIdRef.current !== reqMcpId) return;
-      setEditingKey(null);
-      setEditDraft("");
-      setEditShowPlain(false);
-      setRevealed((prev) => {
-        const next = { ...prev };
-        delete next[key];
-        return next;
-      });
-      if (copiedKey === key) setCopiedKey(null);
-      await onRefreshMcp(reqMcpId);
-      if (epoch !== revealEpochRef.current || mcpIdRef.current !== reqMcpId) return;
-      toast.push({ tone: "ok", text: t("hand.secrets.saved", "「{key}」已加密存入本机 Vault。", { key }) });
-    } catch (err) {
-      if (epoch !== revealEpochRef.current || mcpIdRef.current !== reqMcpId) return;
-      toast.push({ tone: "error", text: errorText(err) });
-    } finally {
-      if (epoch === revealEpochRef.current) setBusyKey(null);
-    }
-  };
-
-  const handleDeleteSecret = async (key: string) => {
-    if (!bridge || busyKey || readOnly) return;
-    const reqMcpId = mcp.id;
-    revealEpochRef.current += 1;
-    const epoch = revealEpochRef.current;
-    setBusyKey(`del:${key}`);
-    try {
-      await bridge.invoke("ui.mcp.secrets.delete", { id: reqMcpId, key });
-      if (epoch !== revealEpochRef.current || mcpIdRef.current !== reqMcpId) return;
-      setConfirmClearKey(null);
-      setRevealed((prev) => {
-        const next = { ...prev };
-        delete next[key];
-        return next;
-      });
-      if (copiedKey === key) setCopiedKey(null);
-      await onRefreshMcp(reqMcpId);
-      if (epoch !== revealEpochRef.current || mcpIdRef.current !== reqMcpId) return;
-      toast.push({ tone: "ok", text: t("hand.secrets.deleted", "已从本机 Vault 清除「{key}」。", { key }) });
-    } catch (err) {
-      if (epoch !== revealEpochRef.current || mcpIdRef.current !== reqMcpId) return;
-      toast.push({ tone: "error", text: errorText(err) });
-    } finally {
-      if (epoch === revealEpochRef.current) setBusyKey(null);
-    }
+    onSetSecretDraft?.(key, editDraft);
+    setEditingKey(null);
+    setEditDraft("");
+    setEditShowPlain(false);
+    setRevealed((prev) => {
+      if (!Object.hasOwn(prev, key)) return prev;
+      const next = { ...prev };
+      delete next[key];
+      return next;
+    });
+    if (copiedKey === key) setCopiedKey(null);
   };
 
   const startEdit = (key: string) => {
     if (readOnly) return;
-    setConfirmClearKey(null);
     setEditingKey(key);
-    setEditDraft("");
+    setEditDraft(secretDrafts[key] ?? "");
     setEditShowPlain(false);
   };
 
@@ -242,26 +214,17 @@ export function McpSecretsPanel({
         subtitle={
           readOnly
             ? t("hand.secrets.readonlySub", "原生映射凭据由来源引擎管理并同步，此处仅支持只读核验。")
-            : t("hand.secrets.sub", "敏感值仅加密写入本机 Vault，绝不落开放 JSON。")
+            : t("hand.secrets.subUnified", "密钥录入、覆盖或清除改动均暂存内存，随底部「保存」统一加密落盘本机 Vault，绝不落开放 JSON。")
         }
         count={allBindings.length}
-        badge={
-          readOnly ? (
-            <SaveBoundaryPill state="locked" label={t("hand.pill.readonlyNative", "原生映射只读")} />
-          ) : (
-            <SaveBoundaryPill
-              state="instant"
-              label={t("hand.pill.vaultInstant", "直写 Vault · 即时生效")}
-            />
-          )
-        }
+        dirty={!readOnly && dirty}
       >
         {readOnly && (
           <Notice
             tone="info"
             text={t(
               "hand.secrets.readonlyNotice",
-              "该 MCP 映射自原生 Harness 配置，密钥值由来源目录同步托管；如需变更请在原引擎修改，我的标签仍可即时编辑。",
+              "该 MCP 映射自原生 Harness 配置，密钥值由来源目录同步托管；如需变更请在原引擎修改，我的标签仍可经底部保存栏维护。",
             )}
           />
         )}
@@ -274,20 +237,30 @@ export function McpSecretsPanel({
             {allBindings.map((row) => {
               const isPublic = row.secret === false;
               const isRevealed = Object.hasOwn(revealed, row.key);
-              const isConfirmingDel = confirmClearKey === row.key;
+              const hasDraft = !readOnly && Object.hasOwn(secretDrafts, row.key) && secretDrafts[row.key].length > 0;
+              const pendingClear = !readOnly && clearSet.has(row.key);
               const scopeLabel =
                 row.scopeKind === "env"
                   ? t("hand.secrets.scopeEnv", "环境变量")
                   : t("hand.secrets.scopeHeader", "请求头");
               const hint = headerHint(row);
               return (
-                <div className="hand-secret-row" key={`${row.scopeKind}:${row.key}`} data-secret-key={row.key}>
+                <div
+                  className="hand-secret-row"
+                  key={`${row.scopeKind}:${row.key}`}
+                  data-secret-key={row.key}
+                  data-secret-draft={hasDraft ? "set" : pendingClear ? "clear" : undefined}
+                >
                   <div className="hand-secret-head">
                     <span className="hand-secret-title">
                       <span className="sp-mono strong">{row.key}</span>
                       <span className="hand-badge" title={scopeLabel}>{scopeLabel}</span>
                       {isPublic ? (
                         <StatusBadge tone="ok">{t("hand.secrets.public", "公开值")}</StatusBadge>
+                      ) : pendingClear ? (
+                        <StatusBadge tone="error">{t("hand.secrets.pendingClear", "待清除（保存后生效）")}</StatusBadge>
+                      ) : hasDraft ? (
+                        <StatusBadge tone="working">{t("hand.secrets.pendingSet", "待写入（保存后生效）")}</StatusBadge>
                       ) : row.configured ? (
                         <StatusBadge tone="ok">{t("hand.secrets.stored", "Vault 已存储")}</StatusBadge>
                       ) : (
@@ -296,7 +269,7 @@ export function McpSecretsPanel({
                     </span>
                     {!isPublic && (
                       <span className="hand-secret-actions">
-                        {row.configured ? (
+                        {row.configured && !pendingClear && (
                           <>
                             <Button
                               size="small"
@@ -318,7 +291,20 @@ export function McpSecretsPanel({
                                 {copiedKey === row.key ? t("hand.secrets.copied", "已复制") : t("hand.secrets.copy", "复制")}
                               </Button>
                             )}
-                            {!readOnly && (
+                          </>
+                        )}
+                        {!readOnly && (
+                          <>
+                            {pendingClear ? (
+                              <Button
+                                size="small"
+                                variant="quiet"
+                                data-action="undo-clear-secret"
+                                onClick={() => onToggleClearSecret?.(row.key, false)}
+                              >
+                                {t("hand.secrets.undoClear", "撤销清除")}
+                              </Button>
+                            ) : hasDraft ? (
                               <>
                                 <Button
                                   size="small"
@@ -329,46 +315,57 @@ export function McpSecretsPanel({
                                 >
                                   {t("hand.secrets.modify", "修改")}
                                 </Button>
-                                {isConfirmingDel ? (
-                                  <>
-                                    <Button
-                                      size="small"
-                                      variant="danger"
-                                      data-action="confirm-delete-secret"
-                                      busy={busyKey === `del:${row.key}`}
-                                      onClick={() => void handleDeleteSecret(row.key)}
-                                    >
-                                      {t("hand.secrets.confirmClear", "确认清除")}
-                                    </Button>
-                                    <Button size="small" variant="quiet" disabled={Boolean(busyKey)} onClick={() => setConfirmClearKey(null)}>
-                                      {t("hand.action.cancel", "取消")}
-                                    </Button>
-                                  </>
-                                ) : (
-                                  <Button
-                                    size="small"
-                                    variant="quiet"
-                                    data-action="delete-secret"
-                                    disabled={Boolean(busyKey)}
-                                    onClick={() => setConfirmClearKey(row.key)}
-                                  >
-                                    {t("hand.action.delete", "删除")}
-                                  </Button>
-                                )}
+                                <Button
+                                  size="small"
+                                  variant="quiet"
+                                  data-action="undo-draft-secret"
+                                  onClick={() => onSetSecretDraft?.(row.key, null)}
+                                >
+                                  {t("hand.secrets.undoDraft", "撤销修改")}
+                                </Button>
                               </>
+                            ) : row.configured ? (
+                              <>
+                                <Button
+                                  size="small"
+                                  variant="quiet"
+                                  data-action="edit-secret"
+                                  disabled={Boolean(busyKey)}
+                                  onClick={() => startEdit(row.key)}
+                                >
+                                  {t("hand.secrets.modify", "修改")}
+                                </Button>
+                                <Button
+                                  size="small"
+                                  variant="quiet"
+                                  data-action="delete-secret"
+                                  disabled={Boolean(busyKey)}
+                                  onClick={() => {
+                                    setRevealed((prev) => {
+                                      if (!Object.hasOwn(prev, row.key)) return prev;
+                                      const next = { ...prev };
+                                      delete next[row.key];
+                                      return next;
+                                    });
+                                    onToggleClearSecret?.(row.key, true);
+                                  }}
+                                >
+                                  {t("hand.secrets.markClear", "标记清除")}
+                                </Button>
+                              </>
+                            ) : (
+                              <Button
+                                size="small"
+                                variant="primary"
+                                data-action="enter-secret"
+                                disabled={Boolean(busyKey)}
+                                onClick={() => startEdit(row.key)}
+                              >
+                                {t("hand.secrets.enter", "录入密钥")}
+                              </Button>
                             )}
                           </>
-                        ) : !readOnly ? (
-                          <Button
-                            size="small"
-                            variant="primary"
-                            data-action="enter-secret"
-                            disabled={Boolean(busyKey)}
-                            onClick={() => startEdit(row.key)}
-                          >
-                            {t("hand.secrets.enter", "录入密钥")}
-                          </Button>
-                        ) : null}
+                        )}
                       </span>
                     )}
                   </div>
@@ -376,13 +373,21 @@ export function McpSecretsPanel({
                   {hint && <p className="sp-meta">{hint}</p>}
                   {isPublic ? (
                     <div className="hand-secret-value sp-mono">{row.publicValue ?? "—"}</div>
+                  ) : pendingClear ? (
+                    <p className="sp-meta" style={{ margin: 0 }}>
+                      {t("hand.secrets.pendingClearHint", "已标记待清除；点击底部「保存」将从本机 Vault 移除此密钥，或点击「撤销清除」保留原密钥。")}
+                    </p>
+                  ) : hasDraft ? (
+                    <p className="sp-meta" style={{ margin: 0 }}>
+                      {t("hand.secrets.pendingSetHint", "新密钥已暂存内存；点击底部「保存」后统一加密写入本机 Vault。")}
+                    </p>
                   ) : row.configured ? (
                     <div className="hand-secret-value sp-mono">
                       {isRevealed ? revealed[row.key] : "••••••••••••••••"}
                     </div>
                   ) : (
                     <p className="sp-meta" style={{ margin: 0 }}>
-                      {t("hand.secrets.unsetHint", "尚未配置；点击「录入密钥」即可就地加密写入本机 Vault，绝不落开放 JSON。")}
+                      {t("hand.secrets.unsetHintUnified", "尚未配置；点击「录入密钥」暂存后，随底部「保存」统一加密写入本机 Vault。")}
                     </p>
                   )}
                 </div>
@@ -400,16 +405,14 @@ export function McpSecretsPanel({
           setEditShowPlain(false);
         }}
         size="sm"
-        busy={Boolean(editingKey && busyKey === `save:${editingKey}`)}
         closeOnBackdrop={!editDraft.trim()}
-        eyebrow={t("hand.secrets.dialogEyebrow", "本机加密 Vault · 独立写入")}
+        eyebrow={t("hand.secrets.dialogEyebrowUnified", "本机加密 Vault · 随底部保存一并落盘")}
         title={editingKey ? t("hand.secrets.dialogTitle", "录入 / 更换密钥：{key}", { key: editingKey }) : undefined}
         footer={
           editingKey ? (
             <>
               <Button
                 size="small"
-                disabled={busyKey === `save:${editingKey}`}
                 onClick={() => {
                   setEditingKey(null);
                   setEditDraft("");
@@ -423,10 +426,9 @@ export function McpSecretsPanel({
                 variant="primary"
                 type="submit"
                 form="hand-mcp-secret-dialog-form"
-                busy={busyKey === `save:${editingKey}`}
                 disabled={!editDraft.trim()}
               >
-                {t("hand.secrets.saveVault", "存入 Vault")}
+                {t("hand.secrets.stageVault", "暂存密钥")}
               </Button>
             </>
           ) : undefined
@@ -438,7 +440,7 @@ export function McpSecretsPanel({
             className="sp-form"
             onSubmit={(event) => {
               event.preventDefault();
-              void handleSaveSecret(editingKey);
+              handleStageSecret(editingKey);
             }}
           >
             <Field label={t("hand.secrets.dialogLabel", "密钥值")} required>

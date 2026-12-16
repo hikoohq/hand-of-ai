@@ -52,8 +52,24 @@
 :root[data-sp-theme="night"] .hand-leading-badge--mcp { color: var(--sp-tone-working); }
 :root[data-sp-theme="night"] .hand-leading-badge--combination { color: var(--sp-tone-waiting); }
 
+.hand-detail-inspector,
 .hand-inline-form-shell {
+  flex: 1 0 auto;
   min-width: 0;
+}
+
+.hand-detail-inspector > .sp-page-save-bar,
+.hand-inline-form-shell > .sp-page-save-bar {
+  box-sizing: border-box;
+  flex: none;
+}
+
+.hand-secret-row[data-secret-draft="set"] {
+  border-color: var(--sp-tone-working-border, var(--sp-line-gold));
+}
+
+.hand-secret-row[data-secret-draft="clear"] {
+  border-color: var(--sp-tone-error-border, var(--sp-tone-error));
 }
 
 .hand-inline-form {

@@ -5,7 +5,6 @@ import {
   FactList,
   Field,
   Notice,
-  SaveBoundaryPill,
   Select,
   StatusBadge,
   useHostSurface,
@@ -221,14 +220,11 @@ export function McpTargetPanel({
       title={t("hand.target.title", "目标签认与连接检查")}
       subtitle={t("hand.target.sub", "核验解析命令与适配器摘要并签认后，才能安全注入会话与测连。")}
       badge={
-        <SaveBoundaryPill
-          state={preview?.granted ? "instant" : "pending"}
-          label={
-            preview?.granted
-              ? t("hand.pill.approved", "已签认生效")
-              : t("hand.pill.effectApprove", "签认后对下一次生效")
-          }
-        />
+        <StatusBadge tone={preview?.granted ? "ok" : "waiting"}>
+          {preview?.granted
+            ? t("hand.pill.approved", "已签认生效")
+            : t("hand.pill.effectApprove", "签认后对下一次生效")}
+        </StatusBadge>
       }
     >
       {harnesses.length === 0 ? (

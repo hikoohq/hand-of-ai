@@ -8,8 +8,8 @@ import {
   DirectoryPickerField,
   Field,
   LockedPreviewGrid,
+  PageSaveBar,
   ResourceIdField,
-  SaveBoundaryPill,
   Select,
   UserTagEditor,
   focusFormField,
@@ -87,6 +87,7 @@ export function SkillFormPane({
   const [inspectNote, setInspectNote] = useState("");
   const [inspectTick, setInspectTick] = useState(0);
   const [submitAttempted, setSubmitAttempted] = useState(false);
+  const [submitError, setSubmitError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
   const sourceOptions = useMemo(
@@ -108,8 +109,13 @@ export function SkillFormPane({
     setInspectNote("");
     setInspectTick(0);
     setSubmitAttempted(false);
+    setSubmitError(null);
     setBusy(false);
   }, [existing]);
+
+  useEffect(() => {
+    setSubmitError(null);
+  }, [content, dirPath, name, sourceMode, targetId, userTags]);
 
   const dirty = useMemo(() => {
     if (existing) {
@@ -188,6 +194,7 @@ export function SkillFormPane({
   const handleSubmit = async () => {
     if (!bridge || busy) return;
     setSubmitAttempted(true);
+    setSubmitError(null);
     const trimmedName = name.trim();
     const trimmedDir = dirPath.trim();
     const idCheck = validateHikooIdInput(targetId, {
@@ -196,23 +203,27 @@ export function SkillFormPane({
     });
     if (!existing && sourceMode === "directory" && !trimmedDir) {
       const msg = t("hand.val.dirRequired", "请选择或输入本地 Skill 目录。");
+      setSubmitError(msg);
       toast.push({ tone: "error", text: msg });
       focusFormField(`${idPrefix}-path`);
       return;
     }
     if ((existing || sourceMode === "content") && !trimmedName) {
       const msg = t("hand.val.nameRequired", "请输入名称。");
+      setSubmitError(msg);
       toast.push({ tone: "error", text: msg });
       focusFormField(`${idPrefix}-name`);
       return;
     }
     if (!idCheck.valid) {
+      setSubmitError(idCheck.message);
       toast.push({ tone: "error", text: idCheck.message });
       focusFormField(`${idPrefix}-target`);
       return;
     }
     if ((existing || sourceMode === "content") && !content.trim()) {
       const msg = t("hand.val.contentRequired", "请输入 SKILL.md 正文内容。");
+      setSubmitError(msg);
       toast.push({ tone: "error", text: msg });
       focusFormField(`${idPrefix}-content`);
       return;
@@ -222,8 +233,9 @@ export function SkillFormPane({
     try {
       const trimmedTarget = targetId.trim();
       if (existing) {
-        const rec = await bridge.invoke<{ id: string }>("ui.skills.update", {
+        const rec = await bridge.invoke<{ id: string }>("ui.skills.save", {
           id: existing.id,
+          create: false,
           source: "content",
           ...(trimmedName ? { name: trimmedName } : {}),
           ...(trimmedTarget ? { targetId: trimmedTarget } : {}),
@@ -241,6 +253,7 @@ export function SkillFormPane({
       const payload =
         sourceMode === "directory"
           ? {
+              create: true,
               source: "directory",
               path: dirPath.trim(),
               ...(trimmedName ? { name: trimmedName } : {}),
@@ -248,13 +261,14 @@ export function SkillFormPane({
               ...(userTags.length > 0 ? { userTags } : {}),
             }
           : {
+              create: true,
               source: "content",
               name: trimmedName,
               ...(trimmedTarget ? { targetId: trimmedTarget } : {}),
               ...(userTags.length > 0 ? { userTags } : {}),
               content,
             };
-      const rec = await bridge.invoke<{ id: string }>("ui.skills.import", payload);
+      const rec = await bridge.invoke<{ id: string }>("ui.skills.save", payload);
       onDirtyChange(false);
       await onSaved({
         id: rec.id,
@@ -263,7 +277,9 @@ export function SkillFormPane({
         sourceRect,
       });
     } catch (err) {
-      toast.push({ tone: "error", text: errorText(err) });
+      const msg = errorText(err);
+      setSubmitError(msg);
+      toast.push({ tone: "error", text: msg });
     } finally {
       setBusy(false);
     }
@@ -290,17 +306,6 @@ export function SkillFormPane({
             : t("hand.form.skillCreateSub", "从本地目录或 SKILL.md 正文导入到开放目录。")
         }
         onBack={onBack}
-        actions={
-          <>
-            <SaveBoundaryPill state={existing ? (dirty ? "dirty" : "active") : "pending"} />
-            <Button size="small" disabled={busy} onClick={onCancel}>
-              {t("hand.action.cancel", "取消")}
-            </Button>
-            <Button size="small" variant="primary" busy={busy} data-action="save-skill" onClick={() => void handleSubmit()}>
-              {existing ? t("hand.action.saveChanges", "保存修改") : t("hand.action.importToLib", "导入到资源库")}
-            </Button>
-          </>
-        }
       />
 
       <form
@@ -321,18 +326,7 @@ export function SkillFormPane({
         <ConfigSectionCard
           dirty={dirty}
           title={existing ? t("hand.form.skillSectionEdit", "Skill 基本信息与正文") : t("hand.form.skillSectionCreate", "来源与基本信息")}
-          badge={<SaveBoundaryPill state={existing ? (dirty ? "dirty" : "active") : "pending"} />}
           footHint={t("hand.form.footHint", "Esc 可快捷取消，未保存改动会弹出确认。")}
-          footActions={
-            <>
-              <Button size="small" disabled={busy} onClick={onCancel}>
-                {t("hand.action.cancel", "取消")}
-              </Button>
-              <Button size="small" variant="primary" type="submit" busy={busy}>
-                {existing ? t("hand.action.saveChanges", "保存修改") : t("hand.action.importToLib", "导入到资源库")}
-              </Button>
-            </>
-          }
         >
           <div className="sp-form">
             {!existing && (
@@ -464,6 +458,18 @@ export function SkillFormPane({
           </div>
         </ConfigSectionCard>
       </form>
+
+      <PageSaveBar
+        mode={existing ? "edit" : "create"}
+        dirty={dirty}
+        saving={busy}
+        canSave={!busy}
+        errorText={submitError}
+        saveLabel={existing ? t("hand.action.saveChanges", "保存修改") : t("hand.action.importToLib", "导入到资源库")}
+        cancelLabel={t("hand.action.cancel", "取消")}
+        onCancel={onCancel}
+        onSave={() => void handleSubmit()}
+      />
     </div>
   );
 }
@@ -513,6 +519,7 @@ export function McpFormPane({
   const [secretDrafts, setSecretDrafts] = useState<Record<string, string>>({});
   const [showDraftPlain, setShowDraftPlain] = useState<Record<string, boolean>>({});
   const [submitAttempted, setSubmitAttempted] = useState(false);
+  const [submitError, setSubmitError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
   const transportOptions = useMemo(
@@ -543,8 +550,13 @@ export function McpFormPane({
     setHeadersText((existing?.headers ?? []).filter((r) => r.secret !== false).map((r) => r.key).join("\n"));
     clearSecrets();
     setSubmitAttempted(false);
+    setSubmitError(null);
     setBusy(false);
   }, [clearSecrets, existing]);
+
+  useEffect(() => {
+    setSubmitError(null);
+  }, [argsText, command, cwd, envText, headersText, name, secretDrafts, targetId, transport, url, userTags]);
 
   useEffect(() => {
     if (exiting) clearSecrets();
@@ -646,9 +658,11 @@ export function McpFormPane({
   const handleSubmit = async () => {
     if (!bridge || busy) return;
     setSubmitAttempted(true);
+    setSubmitError(null);
     const trimmedName = name.trim();
     if (!trimmedName) {
       const msg = t("hand.val.nameRequired", "请输入名称。");
+      setSubmitError(msg);
       toast.push({ tone: "error", text: msg });
       focusFormField(`${idPrefix}-name`);
       return;
@@ -658,23 +672,27 @@ export function McpFormPane({
       existingIds: existing ? undefined : existingIds,
     });
     if (!idCheck.valid) {
+      setSubmitError(idCheck.message);
       toast.push({ tone: "error", text: idCheck.message });
       focusFormField(`${idPrefix}-target`);
       return;
     }
     if (transport === "stdio" && !command.trim()) {
       const msg = t("hand.val.commandRequired", "请输入可执行命令。");
+      setSubmitError(msg);
       toast.push({ tone: "error", text: msg });
       focusFormField(`${idPrefix}-cmd`);
       return;
     }
     if (transport !== "stdio" && !url.trim()) {
       const msg = t("hand.val.urlRequired", "请输入服务地址 URL。");
+      setSubmitError(msg);
       toast.push({ tone: "error", text: msg });
       focusFormField(`${idPrefix}-url`);
       return;
     }
     if (mcpCredKeyError) {
+      setSubmitError(mcpCredKeyError);
       toast.push({ tone: "error", text: mcpCredKeyError });
       focusFormField(transport === "stdio" ? `${idPrefix}-env` : `${idPrefix}-headers`);
       return;
@@ -720,8 +738,9 @@ export function McpFormPane({
         sourceRect,
       });
     } catch (err) {
-      clearSecrets();
-      toast.push({ tone: "error", text: errorText(err) });
+      const msg = errorText(err);
+      setSubmitError(msg);
+      toast.push({ tone: "error", text: msg });
     } finally {
       setBusy(false);
     }
@@ -748,18 +767,7 @@ export function McpFormPane({
             : t("hand.form.mcpCreateSub", "公开声明落开放目录，敏感密钥直写本机加密 Vault。")
         }
         onBack={onBack}
-        actions={
-          <>
-            <span className="hand-badge hand-badge--mcp">{transport.toUpperCase()}</span>
-            <SaveBoundaryPill state={existing ? (dirty ? "dirty" : "active") : "pending"} />
-            <Button size="small" disabled={busy} onClick={onCancel}>
-              {t("hand.action.cancel", "取消")}
-            </Button>
-            <Button size="small" variant="primary" busy={busy} data-action="save-mcp" onClick={() => void handleSubmit()}>
-              {existing ? t("hand.action.saveChanges", "保存修改") : t("hand.action.saveMcp", "保存 MCP")}
-            </Button>
-          </>
-        }
+        meta={<span className="hand-badge hand-badge--mcp">{transport.toUpperCase()}</span>}
       />
 
       <form
@@ -778,18 +786,7 @@ export function McpFormPane({
         <ConfigSectionCard
           dirty={dirty}
           title={t("hand.form.mcpSection", "连接与传输配置")}
-          badge={<SaveBoundaryPill state={existing ? (dirty ? "dirty" : "active") : "pending"} />}
           footHint={t("hand.form.footHint", "Esc 可快捷取消，未保存改动会弹出确认。")}
-          footActions={
-            <>
-              <Button size="small" disabled={busy} onClick={onCancel}>
-                {t("hand.action.cancel", "取消")}
-              </Button>
-              <Button size="small" variant="primary" type="submit" busy={busy}>
-                {existing ? t("hand.action.saveChanges", "保存修改") : t("hand.action.saveMcp", "保存 MCP")}
-              </Button>
-            </>
-          }
         >
           <div className="sp-form">
             <div className="hand-inline-mcp-head">
@@ -1010,6 +1007,18 @@ export function McpFormPane({
           />
         )}
       </form>
+
+      <PageSaveBar
+        mode={existing ? "edit" : "create"}
+        dirty={dirty}
+        saving={busy}
+        canSave={!busy}
+        errorText={submitError}
+        saveLabel={existing ? t("hand.action.saveChanges", "保存修改") : t("hand.action.saveMcp", "保存 MCP")}
+        cancelLabel={t("hand.action.cancel", "取消")}
+        onCancel={onCancel}
+        onSave={() => void handleSubmit()}
+      />
     </div>
   );
 }
@@ -1054,6 +1063,7 @@ export function CombinationFormPane({
   const [filterText, setFilterText] = useState("");
   const [chosen, setChosen] = useState<string[]>(initialChosen);
   const [submitAttempted, setSubmitAttempted] = useState(false);
+  const [submitError, setSubmitError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
@@ -1063,8 +1073,13 @@ export function CombinationFormPane({
     setFilterText("");
     setChosen((existing?.items ?? []).map((r) => `${r.collection}|${r.id}`));
     setSubmitAttempted(false);
+    setSubmitError(null);
     setBusy(false);
   }, [existing]);
+
+  useEffect(() => {
+    setSubmitError(null);
+  }, [chosen, description, name, userTags]);
 
   const dirty = useMemo(() => {
     if (existing) {
@@ -1114,15 +1129,19 @@ export function CombinationFormPane({
   const handleSubmit = async () => {
     if (!bridge || busy) return;
     setSubmitAttempted(true);
+    setSubmitError(null);
     const trimmedName = name.trim();
     if (!trimmedName) {
       const msg = t("hand.val.nameRequired", "请输入名称。");
+      setSubmitError(msg);
       toast.push({ tone: "error", text: msg });
       focusFormField(`${idPrefix}-name`);
       return;
     }
     if (chosen.length === 0) {
-      toast.push({ tone: "error", text: t("hand.form.comboNeedOne", "请至少选择一项 Skill 或 MCP。") });
+      const msg = t("hand.form.comboNeedOne", "请至少选择一项 Skill 或 MCP。");
+      setSubmitError(msg);
+      toast.push({ tone: "error", text: msg });
       return;
     }
     setBusy(true);
@@ -1154,7 +1173,9 @@ export function CombinationFormPane({
         sourceRect,
       });
     } catch (err) {
-      toast.push({ tone: "error", text: errorText(err) });
+      const msg = errorText(err);
+      setSubmitError(msg);
+      toast.push({ tone: "error", text: msg });
     } finally {
       setBusy(false);
     }
@@ -1187,17 +1208,6 @@ export function CombinationFormPane({
             : t("hand.form.comboCreateSub", "将常用 Skill 与 MCP 打包，供身份与项目组一键挂载。")
         }
         onBack={onBack}
-        actions={
-          <>
-            <SaveBoundaryPill state={existing ? (dirty ? "dirty" : "active") : "pending"} />
-            <Button size="small" disabled={busy} onClick={onCancel}>
-              {t("hand.action.cancel", "取消")}
-            </Button>
-            <Button size="small" variant="primary" busy={busy} data-action="save-combo" onClick={() => void handleSubmit()}>
-              {t("hand.action.saveCombo", "保存组合")}
-            </Button>
-          </>
-        }
       />
 
       <form
@@ -1219,18 +1229,7 @@ export function CombinationFormPane({
           dirty={dirty}
           title={t("hand.form.comboSection", "组合信息与包含工具")}
           count={chosen.length}
-          badge={<SaveBoundaryPill state={existing ? (dirty ? "dirty" : "active") : "pending"} />}
           footHint={t("hand.form.footHint", "Esc 可快捷取消，未保存改动会弹出确认。")}
-          footActions={
-            <>
-              <Button size="small" disabled={busy} onClick={onCancel}>
-                {t("hand.action.cancel", "取消")}
-              </Button>
-              <Button size="small" variant="primary" type="submit" busy={busy}>
-                {t("hand.action.saveCombo", "保存组合")}
-              </Button>
-            </>
-          }
         >
           <div className="sp-form">
             <div className="sp-form-row">
@@ -1362,6 +1361,18 @@ export function CombinationFormPane({
           </div>
         </ConfigSectionCard>
       </form>
+
+      <PageSaveBar
+        mode={existing ? "edit" : "create"}
+        dirty={dirty}
+        saving={busy}
+        canSave={!busy}
+        errorText={submitError}
+        saveLabel={t("hand.action.saveCombo", "保存组合")}
+        cancelLabel={t("hand.action.cancel", "取消")}
+        onCancel={onCancel}
+        onSave={() => void handleSubmit()}
+      />
     </div>
   );
 }

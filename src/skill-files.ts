@@ -82,7 +82,7 @@ export async function putMarketSkill(home: string, id: string, files: MarketSkil
 }
 
 export async function putSkillEdits(
-  home: string, skill: Skill, patch: Document, files: Record<string, string>,
+  home: string, skill: Skill, patch: Document, files: Record<string, string>, prepareStage?: (stage: string) => Promise<void>,
 ) {
   const stage = await mkdtemp(join(home, ".hikoo-skill-edit-"));
   try {
@@ -99,7 +99,7 @@ export async function putSkillEdits(
       await mkdir(dirname(target), { recursive: true, mode: 0o700 });
       await writeFile(target, content, { mode: 0o600 });
     }
-    return await putSkill(home, skill.id, { directory: stage }, patch, true);
+    return await putSkill(home, skill.id, { directory: stage }, patch, true, prepareStage);
   } finally {
     await rm(stage, { recursive: true, force: true }).catch(() => undefined);
   }

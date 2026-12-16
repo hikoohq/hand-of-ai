@@ -11,7 +11,6 @@ import {
   Notice,
   PaperSegmented,
   PropList,
-  SaveBoundaryPill,
   StatusBadge,
   WorkbenchList,
   useCardDensity,
@@ -621,14 +620,11 @@ export function ConsumersView({
                     .join(" · ")}
                   onBack={tier === "mobile" ? () => setMobileView("list") : undefined}
                   actions={
-                    <SaveBoundaryPill
-                      state={issues.length ? "dirty" : "instant"}
-                      label={
-                        issues.length
-                          ? t("hand.pill.hasIssues", "{count} 项问题", { count: issues.length })
-                          : t("hand.pill.healthy", "无冲突")
-                      }
-                    />
+                    <StatusBadge tone={issues.length ? (hasErrorIssue ? "error" : "waiting") : "ok"}>
+                      {issues.length
+                        ? t("hand.pill.hasIssues", "{count} 项问题", { count: issues.length })
+                        : t("hand.pill.healthy", "无冲突")}
+                    </StatusBadge>
                   }
                 />
 
@@ -638,14 +634,11 @@ export function ConsumersView({
                     subtitle={t("hand.consumers.resolvedSub", "按身份、项目组共享与席位专属层级合并后的最终工具清单。")}
                     count={layers.resolved.tools.length}
                     badge={
-                      <SaveBoundaryPill
-                        state={issues.length ? "dirty" : "instant"}
-                        label={
-                          issues.length
-                            ? t("hand.pill.hasIssues", "{count} 项问题", { count: issues.length })
-                            : t("hand.pill.healthy", "无冲突")
-                        }
-                      />
+                      <StatusBadge tone={issues.length ? (hasErrorIssue ? "error" : "waiting") : "ok"}>
+                        {issues.length
+                          ? t("hand.pill.hasIssues", "{count} 项问题", { count: issues.length })
+                          : t("hand.pill.healthy", "无冲突")}
+                      </StatusBadge>
                     }
                   >
                     <PropList

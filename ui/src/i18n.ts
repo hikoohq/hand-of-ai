@@ -545,6 +545,42 @@ const HAND_MESSAGES: MessageBundle = {
   "hand.val.contentRequired": { "zh-CN": "请输入 SKILL.md 正文内容。", en: "Please enter SKILL.md content." },
   "hand.val.commandRequired": { "zh-CN": "请输入可执行命令。", en: "Please enter an executable command." },
   "hand.val.urlRequired": { "zh-CN": "请输入服务地址 URL。", en: "Please enter a service endpoint URL." },
+  "hand.val.tagsOverLimit": { "zh-CN": "最多保存 32 个标签，请先移除多余项。", en: "At most 32 tags can be saved. Remove extra tags first." },
+  "hand.val.tagsTooLong": { "zh-CN": "存在超过 40 字的标签，请先移除后再保存。", en: "Some tags exceed 40 characters. Remove them before saving." },
+  "hand.detail.myTagsSubUnified": {
+    "zh-CN": "私人标签仅本机生效，随底部「保存」一并落盘，升级与导出绝不外泄。",
+    en: "Private tags apply locally and save via the bottom bar. Never overwritten on upgrade or leaked on export.",
+  },
+  "hand.form.mcpEditSubUnified": {
+    "zh-CN": "更新命令、地址或凭据键名后，可在「凭据与检测」一并暂存密钥并由底部保存栏统一落盘。",
+    en: "Stage credential values in Credentials & Check after editing connection fields, then save everything together via the bottom bar.",
+  },
+  "hand.secrets.subUnified": {
+    "zh-CN": "密钥录入、覆盖或清除改动均暂存内存，随底部「保存」统一加密落盘本机 Vault，绝不落开放 JSON。",
+    en: "Added, updated, or cleared credentials are staged in memory and persisted together to the local encrypted Vault via the bottom save bar.",
+  },
+  "hand.secrets.pendingClear": { "zh-CN": "待清除（保存后生效）", en: "Pending clear (on save)" },
+  "hand.secrets.pendingSet": { "zh-CN": "待写入（保存后生效）", en: "Pending write (on save)" },
+  "hand.secrets.undoClear": { "zh-CN": "撤销清除", en: "Undo clear" },
+  "hand.secrets.undoDraft": { "zh-CN": "撤销修改", en: "Discard edit" },
+  "hand.secrets.markClear": { "zh-CN": "标记清除", en: "Clear" },
+  "hand.secrets.pendingClearHint": {
+    "zh-CN": "已标记待清除；点击底部「保存」将从本机 Vault 移除此密钥，或点击「撤销清除」保留原密钥。",
+    en: "Marked for removal. Click Save in the bottom bar to remove this secret from Vault, or Undo clear to keep it.",
+  },
+  "hand.secrets.pendingSetHint": {
+    "zh-CN": "新密钥已暂存内存；点击底部「保存」后统一加密写入本机 Vault。",
+    en: "New secret is staged in memory. Click Save in the bottom bar to encrypt and write it to Vault.",
+  },
+  "hand.secrets.unsetHintUnified": {
+    "zh-CN": "尚未配置；点击「录入密钥」暂存后，随底部「保存」统一加密写入本机 Vault。",
+    en: "Not set yet. Click Enter secret to stage a value, then save via the bottom bar to store it in Vault.",
+  },
+  "hand.secrets.dialogEyebrowUnified": {
+    "zh-CN": "本机加密 Vault · 随底部保存一并落盘",
+    en: "Local Encrypted Vault · Persisted on Save",
+  },
+  "hand.secrets.stageVault": { "zh-CN": "暂存密钥", en: "Stage Secret" },
 };
 
 i18n.register(HAND_MESSAGES);

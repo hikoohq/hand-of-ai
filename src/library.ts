@@ -235,11 +235,21 @@ export class OpenLibrary {
     private readonly host: PluginHostBridge,
   ) { this.userTags = new UserTagsClient(host); }
 
+  private callCore<T = unknown>(method: string, params: Record<string, unknown>) {
+    return this.host.callCapability<T>("hikoo.core", method, params, { pluginId: "vortex.core" });
+  }
+
   private async rollbackCreate(kind: Tool["kind"], id: string) {
-    const remove = async () => kind === "mcp"
-      ? this.host.callCapability("hikoo.core", "mcp.remove", { mcpId: id }, { pluginId: "vortex.core" })
+    const remove = kind === "mcp"
+      ? this.callCore("mcp.remove", { mcpId: id })
       : removeResource(this.home, kind, id);
-    await Promise.allSettled([remove(), this.userTags.remove(kind, id)]);
+    await this.restoreSave([remove, this.userTags.remove(kind, id)]);
+  }
+
+  private async restoreSave(steps: Promise<unknown>[]) {
+    const results = await Promise.allSettled(steps);
+    if (results.some(result => result.status === "rejected"))
+      throw failedPrecondition("工具保存失败，无法完整恢复先前的配置。", { code: "TOOL_SAVE_RESTORE_FAILED" });
   }
 
   async list(p: Document) {
@@ -324,6 +334,13 @@ export class OpenLibrary {
     };
   }
   async saveSkill(p: Document, replace = false) {
+    const { skills } = await readHarnessNativeLinks(this.home);
+    const assertWritable = (id: string) => {
+      if (Object.hasOwn(skills, id))
+        throw failedPrecondition("Harness 原生 Skill 为只读，请在来源引擎中编辑。", { code: "HARNESS_ASSET_READONLY" });
+    };
+    const requestedId = p.id ?? p.targetId;
+    if (requestedId !== undefined) assertWritable(checkId(requestedId));
     let source: { directory: string } | { files: Record<string, string> }, name: string;
     let imported: Skill | undefined;
     if (p.source === "directory") {
@@ -350,9 +367,8 @@ export class OpenLibrary {
       }
       source = { files };
     }
-    const id = toId(p.id ?? p.targetId, name);
-    if (Object.hasOwn((await readHarnessNativeLinks(this.home)).skills, id))
-      throw failedPrecondition("Harness 原生 Skill 为只读，请在来源引擎中编辑。", { code: "HARNESS_ASSET_READONLY" });
+    const id = toId(requestedId, name);
+    if (requestedId === undefined) assertWritable(id);
     const prior = replace ? await readResource(this.home, "skill", checkId(p.id)) as Skill : undefined;
     const targetId = p.targetId === undefined ? id : checkId(p.targetId);
     let userTags = p.userTags === undefined ? undefined : normalizeUserTags(p.userTags);
@@ -371,16 +387,22 @@ export class OpenLibrary {
       ...(typeof p.name === "string" && p.name.trim() ? { name: p.name.trim() } : {}),
       targetId,
     };
-    const saved = prior && "files" in source && p.files === undefined
-      ? await putSkillEdits(this.home, prior, metadata, source.files)
-      : await putSkill(this.home, id, source, metadata, replace);
+    const tags = userTags;
+    let restoreTags: (() => Promise<void>) | undefined;
+    const prepareStage = tags === undefined ? undefined : async (stage: string) => {
+      await readSkill(stage, id);
+      const restore = await this.userTags.restorePoint("skill", id);
+      await this.userTags.set("skill", id, tags);
+      restoreTags = restore;
+    };
     try {
-      if (userTags !== undefined) await this.userTags.set("skill", id, userTags);
+      return prior && "files" in source && p.files === undefined
+        ? await putSkillEdits(this.home, prior, metadata, source.files, prepareStage)
+        : await putSkill(this.home, id, source, metadata, replace, prepareStage);
     } catch (error) {
-      if (!prior) await this.rollbackCreate("skill", id);
+      if (restoreTags) await this.restoreSave([restoreTags()]);
       throw error;
     }
-    return saved;
   }
   async getMcp(p: Document) {
     const m = (await readResource(this.home, "mcp", checkId(p.id))) as Mcp,
@@ -429,14 +451,13 @@ export class OpenLibrary {
     }
     return { id };
   }
-  async saveMcp(p: Document) {
+  async saveMcp(p: Document & { clearSecretKeys?: string[] }) {
     const name = string(p.name, "name"),
       id = toId(p.id ?? p.targetId, name),
       targetId = checkId(p.targetId ?? id),
       transport = p.transport;
-    const [{ resources }, links] = await Promise.all([readCatalog(this.home, ["mcp"]), readHarnessNativeLinks(this.home)]);
-    const current = resources.find((r): r is Mcp => r.kind === "mcp" && r.id === id);
-    if (readMcpHarnessSource(current?.document) || Object.hasOwn(links.mcps, id))
+    const { current, readOnlyNative } = await this.readToolState("mcp", id);
+    if (readOnlyNative)
       throw failedPrecondition("Harness 原生 MCP 为只读，请在来源引擎中编辑。", { code: "HARNESS_ASSET_READONLY" });
     if (!p.id && current) {
       throw conflict(`MCP 没能保存，ID「${id}」已经被占用了。请换一个 ID，或回到列表编辑原有的这一项。`, {
@@ -459,13 +480,17 @@ export class OpenLibrary {
     const prevSecretKeys = previous ? secretKeys(mcpBindings(previous)) : [];
     const nextSecretKeys = new Set(secretKeys(record));
     const secretValues = p.secretValues === undefined ? [] : Object.entries(object(p.secretValues, "secretValues"));
-    for (const [key, value] of secretValues) {
+    const clearSecretKeys = new Set(p.clearSecretKeys);
+    for (const key of [...clearSecretKeys, ...secretValues.map(([key]) => key)]) {
       if (!nextSecretKeys.has(key)) {
         throw invalidArgument("密钥名称未在当前 MCP 配置中声明，请核对名称拼写后再保存。", {
           code: "UNRECOGNIZED_MCP_CREDENTIAL_KEY",
           key,
         });
       }
+    }
+    for (const [key, value] of secretValues) {
+      if (clearSecretKeys.has(key)) throw invalidArgument("不能同时设置和清除同一个 MCP 密钥。", { key });
       string(value, "credential value");
     }
     const cwd = transport === "stdio" ? normalizeMcpCwd(p.cwd) : undefined;
@@ -497,20 +522,54 @@ export class OpenLibrary {
       name,
       targetId,
     };
-    const removedKeys = prevSecretKeys.filter((key) => !nextSecretKeys.has(key));
-    if (prior) parseJson("mcp", id, { ...prior.document, ...patch });
     const userTags = p.userTags === undefined ? undefined : normalizeUserTags(p.userTags);
-    for (const key of removedKeys) {
-      await this.host.callCapability("hikoo.core", "mcp.secrets.delete", { mcpId: id, key }, { pluginId: "vortex.core" });
+    try { parseJson("mcp", id, { specVersion: "1", ...prior?.document, ...patch }); }
+    catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ERR_INVALID_URL") throw invalidArgument("Expected a valid HTTP(S) URL.");
+      throw error;
     }
+    const deletedKeys = new Set([...prevSecretKeys.filter(key => !nextSecretKeys.has(key)), ...clearSecretKeys]);
+    const affectedKeys = new Set([...deletedKeys, ...secretValues.map(([key]) => key)]);
+    const previousSecrets = new Map(await Promise.all(prevSecretKeys.filter(key => affectedKeys.has(key)).map(async key => {
+      try {
+        const { value } = await this.callCore<{ value: string }>("mcp.secrets.read", { mcpId: id, key });
+        return [key, value] as const;
+      } catch (error) {
+        if (!isVortexError(error) || error.code !== "FAILED_PRECONDITION") throw error;
+        return [key, undefined] as const;
+      }
+    })));
+    const restoreTags = prior && userTags !== undefined ? await this.userTags.restorePoint("mcp", id) : undefined;
+    const writtenSecrets: string[] = [];
+    let tagsWritten = false;
     await writeResource(this.home, "mcp", id, patch);
     try {
-      if (userTags !== undefined) await this.userTags.set("mcp", id, userTags);
+      if (userTags !== undefined) {
+        await this.userTags.set("mcp", id, userTags);
+        tagsWritten = true;
+      }
+      for (const key of deletedKeys) {
+        await this.callCore("mcp.secrets.delete", { mcpId: id, key });
+        writtenSecrets.push(key);
+      }
       for (const [key, value] of secretValues) {
-        await this.host.callCapability("hikoo.core", "mcp.secrets.set", { mcpId: id, key, value }, { pluginId: "vortex.core" });
+        await this.callCore("mcp.secrets.set", { mcpId: id, key, value });
+        writtenSecrets.push(key);
       }
     } catch (error) {
       if (!prior) await this.rollbackCreate("mcp", id);
+      else {
+        // Credential restoration uses the old declarations to authorize writing the old values.
+        await this.restoreSave([writeResource(this.home, "mcp", id, prior.document, { replace: true })]);
+        await this.restoreSave([
+          ...(tagsWritten && restoreTags ? [restoreTags()] : []),
+          ...writtenSecrets.map(key => {
+            const value = previousSecrets.get(key);
+            return value === undefined ? this.callCore("mcp.secrets.delete", { mcpId: id, key })
+              : this.callCore("mcp.secrets.set", { mcpId: id, key, value });
+          }),
+        ]);
+      }
       throw error;
     }
     return { id };
@@ -554,13 +613,14 @@ export class OpenLibrary {
         return { kind: kind(r.collection), id: checkId(r.id), version: r.version };
       }),
     };
-    if (prior) parseJson("combination", id, { ...prior.document, ...patch });
+    parseJson("combination", id, { specVersion: "1", ...prior?.document, ...patch });
     const userTags = p.userTags === undefined ? undefined : normalizeUserTags(p.userTags);
     await writeResource(this.home, "combination", id, patch);
     try {
       if (userTags !== undefined) await this.userTags.set("combination", id, userTags);
     } catch (error) {
-      if (!prior) await this.rollbackCreate("combination", id);
+      if (prior) await this.restoreSave([writeResource(this.home, "combination", id, prior.document, { replace: true })]);
+      else await this.rollbackCreate("combination", id);
       throw error;
     }
     return this.getCombination({ id });
@@ -573,7 +633,7 @@ export class OpenLibrary {
     return { id };
   }
 
-  private async marketTool<K extends "skill" | "mcp">(kind: K, id: string) {
+  private async readToolState<K extends "skill" | "mcp">(kind: K, id: string) {
     const [resource, links] = await Promise.all([
       readResource(this.home, kind, id).catch((error: NodeJS.ErrnoException) => {
         if (error.code !== "ENOENT") throw error;
@@ -592,7 +652,7 @@ export class OpenLibrary {
   }
 
   async marketExportSkill(id: string) {
-    const { current, readOnlyNative } = await this.marketTool("skill", id);
+    const { current, readOnlyNative } = await this.readToolState("skill", id);
     const state = current ? await this.marketSkillDocument(current) : { document: null, revision: null };
     return { exists: Boolean(current), ...state, excludedFields: skillMarketExclusions, readOnlyNative };
   }
@@ -601,7 +661,7 @@ export class OpenLibrary {
     id: string; document: { files: MarketSkillFiles }; expectedRevision: string | null;
     metadata?: { name?: string; description?: string; targetId?: string };
   }) {
-    const { current, readOnlyNative } = await this.marketTool("skill", id);
+    const { current, readOnlyNative } = await this.readToolState("skill", id);
     if (readOnlyNative) throw failedPrecondition("Harness 原生 Skill 为只读。", { code: "HARNESS_ASSET_READONLY" });
     const revision = current ? (await this.marketSkillDocument(current)).revision : null;
     if (revision !== expectedRevision) throw conflict("Skill 已更改，请重新预览市场更新。");
@@ -612,7 +672,7 @@ export class OpenLibrary {
   }
 
   async marketExportMcp(id: string) {
-    const { current, readOnlyNative } = await this.marketTool("mcp", id);
+    const { current, readOnlyNative } = await this.readToolState("mcp", id);
     const localMeta = {
       targetId: current?.targetId, cwd: current?.config.type === "stdio" ? current.config.cwd : undefined,
       secretKeys: current ? secretKeys(mcpBindings(current.config)) : [], readOnlyNative,
@@ -624,7 +684,7 @@ export class OpenLibrary {
   async marketApplyMcp({ id, document, expectedRevision, workspace }: {
     id: string; document: Document; expectedRevision: string | null; workspace?: string;
   }) {
-    const { current, readOnlyNative } = await this.marketTool("mcp", id);
+    const { current, readOnlyNative } = await this.readToolState("mcp", id);
     if (readOnlyNative) throw failedPrecondition("Harness 原生 MCP 为只读。", { code: "HARNESS_ASSET_READONLY" });
     if ((current ? configDigest(current.document) : null) !== expectedRevision) throw conflict("MCP 已更改，请重新预览市场更新。");
     const next = { ...await bindMarketMcp(document, id, workspace), id, targetId: current?.targetId ?? id,

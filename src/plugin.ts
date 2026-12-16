@@ -1,4 +1,4 @@
-import { isVortexError, registerErrorRefs, type BuiltinMcpListResult, type PluginModule } from "@hikoo-core/ai-law-contracts";
+import { invalidArgument, isVortexError, registerErrorRefs, type BuiltinMcpListResult, type PluginModule } from "@hikoo-core/ai-law-contracts";
 import { resolveHikooHome } from "@hikoo-core/ai-scroll-spec";
 import { nonEmptyStringSchema, hikooIdSchema, z } from "@hikoo-core/ai-tide-core";
 import { definePlugin, rpcMethod } from "@hikoo-core/ai-tide-core/plugin";
@@ -66,7 +66,9 @@ const resolveSchema = z.object({
   ),
 });
 
-const userTagsSchema = z.array(nonEmptyStringSchema).max(32).optional();
+const userTags = z.array(nonEmptyStringSchema).max(32);
+const userTagsSchema = userTags.optional();
+const tagsOnlySaveSchema = z.strictObject({ id: hikooIdSchema, userTags });
 
 const skillSaveSchema = z.object({
   id: hikooIdSchema.optional(),
@@ -93,6 +95,7 @@ const mcpSaveSchema = z.object({
   env: z.array(z.string()).optional(),
   headers: z.array(z.string()).optional(),
   secretValues: z.record(nonEmptyStringSchema, nonEmptyStringSchema).optional(),
+  clearSecretKeys: z.array(nonEmptyStringSchema).optional(),
 });
 
 const comboSaveSchema = z.object({
@@ -170,6 +173,18 @@ export function createHandOfAiPlugin(): PluginModule {
           input: idVersionSchema,
           handler: (p) => lib.getSkill(p),
         }),
+        "ui.skills.save": rpcMethod({
+          access: "ownUi",
+          serialize: true,
+          input: skillSaveSchema.extend({ create: z.boolean().optional() }).strict(),
+          handler: ({ id, userTags, create = id === undefined, ...fields }) => {
+            if (!create && id === undefined) throw invalidArgument("Skill ID is required when updating.");
+            if (!create && id !== undefined && userTags !== undefined && Object.values(fields).every(value => value === undefined)) {
+              return lib.saveUserTags({ collection: COLLECTIONS.SKILLS, id, tags: userTags });
+            }
+            return lib.saveSkill({ ...fields, id, userTags }, !create);
+          },
+        }),
         "ui.skills.import": rpcMethod({
           access: "ownUi",
           serialize: true,
@@ -201,8 +216,12 @@ export function createHandOfAiPlugin(): PluginModule {
         "ui.mcp.save": rpcMethod({
           access: "ownUi",
           serialize: true,
-          input: z.union([z.object({ id: hikooIdSchema, document: z.unknown() }), mcpSaveSchema]),
-          handler: (p) => "document" in p ? lib.importMcp(p.id, p.document) : lib.saveMcp(p),
+          input: z.union([tagsOnlySaveSchema, z.object({ id: hikooIdSchema, document: z.unknown() }), mcpSaveSchema]),
+          handler: (p) => {
+            if ("document" in p) return lib.importMcp(p.id, p.document);
+            if ("transport" in p) return lib.saveMcp(p);
+            return lib.saveUserTags({ collection: COLLECTIONS.MCP, id: p.id, tags: p.userTags });
+          },
         }),
         "ui.mcp.delete": rpcMethod({
           access: "ownUi",

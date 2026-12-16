@@ -3,7 +3,6 @@ import {
   ActionMenu,
   AiContextIndicator,
   Button,
-  CardSaveBar,
   ConfigSectionCard,
   ConfigSubTabPanel,
   ConfigSubTabs,
@@ -11,18 +10,20 @@ import {
   Field,
   MarketCategoryList,
   Notice,
+  PageSaveBar,
   PropList,
   ResourceIdField,
-  SaveBoundaryPill,
   Select,
   StatusBadge,
   UserTagEditor,
+  deepEqualSlice,
   focusFormField,
+  usePageDraftState,
   usePaperToast,
-  useSectionCardState,
   useUiBridge,
   useUiLocale,
   validateHikooIdInput,
+  type PageSaveBarDirtySection,
 } from "@hikoo-core/ai-weaver-ui/react";
 import {
   badgeClassForKind,
@@ -44,7 +45,7 @@ import {
 import { t } from "../i18n.js";
 import { ComboItemPreviewCard, type ComboPreviewEntry } from "./ComboItemPreview.js";
 import { McpCwdField } from "./McpCwdField.js";
-import { McpSecretsPanel } from "./McpSecretsPanel.js";
+import { McpSecretsPanel, type ScopedBindingRow } from "./McpSecretsPanel.js";
 
 export type LoadedResourceDetail =
   | { kind: "skill"; data: SkillDetail; usage: ConsumerUsage }
@@ -130,12 +131,21 @@ function CopyTargetIdButton({
   );
 }
 
+function validateUserTagsDraft(tags: readonly string[]): string | null {
+  if (tags.length > 32) {
+    return t("hand.val.tagsOverLimit", "最多保存 32 个标签，请先移除多余项。");
+  }
+  if (tags.some((tag) => tag.length > 40)) {
+    return t("hand.val.tagsTooLong", "存在超过 40 字的标签，请先移除后再保存。");
+  }
+  return null;
+}
+
 function ConsumerUsageCard({ usage }: { usage: ConsumerUsage }) {
   return (
     <ConfigSectionCard
       title={t("hand.detail.consumers", "在用方")}
       count={usage.users.length}
-      badge={<SaveBoundaryPill state="locked" />}
     >
       {!usage.complete && (
         <Notice tone="warn" text={t("hand.detail.incompleteConsumers", "未能完整读取本地使用方，引用列表可能不完整。")} />
@@ -166,29 +176,31 @@ function ResourceTaxonomyCard({
   itemKey,
   userTags,
   allTags,
+  dirty,
   fromMarket,
   marketCategories,
-  onSaveUserTags,
+  onChangeUserTags,
 }: {
   itemKey: string;
   userTags: string[];
   allTags: string[];
+  dirty: boolean;
   fromMarket?: boolean;
   marketCategories: string[];
-  onSaveUserTags: (next: string[]) => Promise<void>;
+  onChangeUserTags: (next: string[]) => void;
 }) {
   return (
     <ConfigSectionCard
       title={fromMarket ? t("hand.detail.myTagsMarket", "我的标签与市场来源") : t("hand.detail.myTags", "我的标签")}
-      subtitle={t("hand.detail.myTagsSub", "私人标签仅本机生效，升级与导出绝不外泄。")}
-      badge={<SaveBoundaryPill state="instant" />}
+      subtitle={t("hand.detail.myTagsSubUnified", "私人标签仅本机生效，随底部「保存」一并落盘，升级与导出绝不外泄。")}
+      dirty={dirty}
     >
       <div className="hand-dual-stack">
         <UserTagEditor
           itemKey={itemKey}
           userTags={userTags}
           suggestions={allTags}
-          onSave={onSaveUserTags}
+          onChange={onChangeUserTags}
         />
         {fromMarket && (
           <MarketCategoryList
@@ -213,7 +225,6 @@ function ParentCombinationsCard({
     <ConfigSectionCard
       title={t("hand.detail.parentCombos", "所属组合")}
       count={parentCombos.length}
-      badge={<SaveBoundaryPill state="locked" />}
     >
       {parentCombos.length > 0 ? (
         <div className="sp-list">
@@ -257,7 +268,8 @@ export interface ResourceDetailProps {
   onJump: (sel: ResourceSelection) => void;
   onJumpHarnessTab?: () => void;
   onRefreshCurrentMcp: (mcpId: string) => Promise<void>;
-  onSaveUserTags: (kind: ResourceSelection["kind"], id: string, tags: string[]) => Promise<void>;
+  /** @deprecated Tags are persisted via the unified resource save RPC and bottom PageSaveBar. */
+  onSaveUserTags?: (kind: ResourceSelection["kind"], id: string, tags: string[]) => Promise<void>;
   onOpenPublish?: (kind: "skill" | "mcp", id: string) => void;
   onDeleteSkill: (id: string, name: string) => void;
   onDeleteMcp: (id: string, name: string) => void;
@@ -269,27 +281,65 @@ type SkillSubTab = "basic" | "tagsSource" | "refs";
 type McpSubTab = "conn" | "secrets" | "tagsSource" | "refs";
 type ComboSubTab = "basic" | "tagsRefs";
 
+interface SkillPageDraft {
+  name: string;
+  targetId: string;
+  content: string;
+  userTags: string[];
+}
+
 function SkillDetailView(props: ResourceDetailProps & { data: SkillDetail; usage: ConsumerUsage }) {
   const {
     data, usage, justCreated, skills, combinations, allTags,
-    onBack, onDirtyChange, onSaved, onJump, onSaveUserTags, onOpenPublish, onDeleteSkill,
+    onBack, onDirtyChange, onSaved, onJump, onOpenPublish, onDeleteSkill,
   } = props;
-  useUiLocale();
+  const locale = useUiLocale();
   const bridge = useUiBridge();
   const toast = usePaperToast();
   const idPrefix = useId();
   const [subTab, setSubTab] = useState<SkillSubTab>("basic");
   const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
   const [copiedTargetId, setCopiedTargetId] = useState(false);
   const copiedTimerRef = useRef<number | null>(null);
   const readOnly = Boolean(data.harnessSource);
 
-  const serverSlice = useMemo(
-    () => ({ name: data.name, targetId: data.targetId, content: data.content }),
-    [data.content, data.name, data.targetId],
+  const summary = skills.find((s) => s.id === data.id);
+  const marketCategories = readItemMarketCategories(data.marketCategories?.length ? data : (summary ?? data));
+  const fromMarket = Boolean(data.fromMarket ?? summary?.fromMarket);
+  const serverTags = useMemo(() => readItemUserTags(summary ?? data), [data, summary]);
+
+  const serverDraft = useMemo<SkillPageDraft>(
+    () => ({
+      name: data.name,
+      targetId: data.targetId,
+      content: data.content,
+      userTags: [...serverTags],
+    }),
+    [data.content, data.name, data.targetId, serverTags],
   );
-  const card = useSectionCardState(serverSlice, { entityKey: data.id });
-  const dirty = !readOnly && card.dirty;
+  const pageDraft = usePageDraftState(serverDraft, {
+    entityKey: data.id,
+    isEqual: (a, b) =>
+      readOnly
+        ? deepEqualSlice(a.userTags, b.userTags)
+        : a.name === b.name &&
+          a.targetId === b.targetId &&
+          a.content === b.content &&
+          deepEqualSlice(a.userTags, b.userTags),
+  });
+
+  const basicDirty =
+    !readOnly &&
+    (pageDraft.draft.name !== pageDraft.baseline.name ||
+      pageDraft.draft.targetId !== pageDraft.baseline.targetId ||
+      pageDraft.draft.content !== pageDraft.baseline.content);
+  const tagsDirty = !deepEqualSlice(pageDraft.draft.userTags, pageDraft.baseline.userTags);
+  const dirty = pageDraft.dirty;
+
+  useEffect(() => {
+    setSaveError(null);
+  }, [data.id, pageDraft.changeToken]);
 
   useEffect(() => {
     setCopiedTargetId(false);
@@ -338,10 +388,6 @@ function SkillDetailView(props: ResourceDetailProps & { data: SkillDetail; usage
 
   useEffect(() => () => onDirtyChange?.(false), [onDirtyChange]);
 
-  const summary = skills.find((s) => s.id === data.id);
-  const marketCategories = readItemMarketCategories(data.marketCategories?.length ? data : (summary ?? data));
-  const fromMarket = Boolean(data.fromMarket ?? summary?.fromMarket);
-  const tags = readItemUserTags(summary ?? data);
   const parentCombos = combinations.filter((c) =>
     c.items.some((it) => it.collection === "tool-manager.skills" && it.id === data.id),
   );
@@ -352,47 +398,109 @@ function SkillDetailView(props: ResourceDetailProps & { data: SkillDetail; usage
     fromMarket ? marketSourceLabel() : null,
   ].filter(Boolean);
 
+  const dirtySections = useMemo<PageSaveBarDirtySection[]>(() => {
+    const list: PageSaveBarDirtySection[] = [];
+    if (basicDirty) {
+      list.push({
+        id: "basic",
+        label: t("hand.subtab.skillBasic", "基本与正文"),
+        onJump: () => setSubTab("basic"),
+      });
+    }
+    if (tagsDirty) {
+      list.push({
+        id: "tags",
+        label: t("hand.detail.myTags", "我的标签"),
+        onJump: () => setSubTab("tagsSource"),
+      });
+    }
+    return list;
+  }, [basicDirty, locale, tagsDirty]);
+
   const handleSaveSkill = async () => {
-    if (!bridge || saving || readOnly) return;
-    const snap = card.draft;
+    if (!bridge || saving || !dirty) return;
+    const snap = pageDraft.draft;
+    setSaveError(null);
+    const tagErr = validateUserTagsDraft(snap.userTags);
+    if (tagErr) {
+      setSaveError(tagErr);
+      toast.push({ tone: "error", text: tagErr });
+      setSubTab("tagsSource");
+      return;
+    }
+
+    const entityId = data.id;
+    if (readOnly) {
+      if (!tagsDirty) return;
+      setSaving(true);
+      try {
+        const rec = await bridge.invoke<{ id: string }>("ui.skills.save", {
+          id: entityId,
+          userTags: [...snap.userTags],
+        });
+        pageDraft.commit(snap, entityId);
+        await onSaved({
+          id: rec.id,
+          title: data.name,
+          meta: data.targetId || rec.id,
+        });
+      } catch (err) {
+        const msg = errorText(err);
+        setSaveError(msg);
+        toast.push({ tone: "error", text: msg });
+      } finally {
+        setSaving(false);
+      }
+      return;
+    }
+
     const trimmedName = snap.name.trim();
     if (!trimmedName) {
       const msg = t("hand.val.nameRequired", "请输入名称。");
+      setSaveError(msg);
       toast.push({ tone: "error", text: msg });
-      focusFormField(`${idPrefix}-name`);
+      setSubTab("basic");
+      window.requestAnimationFrame(() => focusFormField(`${idPrefix}-name`));
       return;
     }
     const idCheck = validateHikooIdInput(snap.targetId, { required: false });
     if (!idCheck.valid) {
+      setSaveError(idCheck.message);
       toast.push({ tone: "error", text: idCheck.message });
-      focusFormField(`${idPrefix}-target`);
+      setSubTab("basic");
+      window.requestAnimationFrame(() => focusFormField(`${idPrefix}-target`));
       return;
     }
     if (!snap.content.trim()) {
       const msg = t("hand.val.contentRequired", "请输入 SKILL.md 正文内容。");
+      setSaveError(msg);
       toast.push({ tone: "error", text: msg });
-      focusFormField(`${idPrefix}-content`);
+      setSubTab("basic");
+      window.requestAnimationFrame(() => focusFormField(`${idPrefix}-content`));
       return;
     }
-    const entityId = data.id;
     setSaving(true);
     try {
       const trimmedTarget = snap.targetId.trim();
-      const rec = await bridge.invoke<{ id: string }>("ui.skills.update", {
+      const rec = await bridge.invoke<{ id: string }>("ui.skills.save", {
         id: entityId,
+        create: false,
         source: "content",
         ...(trimmedName ? { name: trimmedName } : {}),
         ...(trimmedTarget ? { targetId: trimmedTarget } : {}),
         content: snap.content,
+        userTags: [...snap.userTags],
       });
-      card.commit(snap, entityId);
+      pageDraft.commit(snap, entityId);
       await onSaved({
         id: rec.id,
         title: trimmedName || data.name,
         meta: trimmedTarget || rec.id,
       });
     } catch (err) {
-      toast.push({ tone: "error", text: errorText(err) });
+      const msg = errorText(err);
+      setSaveError(msg);
+      toast.push({ tone: "error", text: msg });
     } finally {
       setSaving(false);
     }
@@ -401,18 +509,13 @@ function SkillDetailView(props: ResourceDetailProps & { data: SkillDetail; usage
   const panelClass = `spc-panel hand-detail-cards${justCreated ? " spc-unlock-enter" : ""}`;
 
   return (
-    <div className="sp-inspector" key={`skill:${data.id}`}>
+    <div className="sp-inspector hand-detail-inspector" key={`skill:${data.id}`}>
       <DetailBar
         leading={<KindLeadingBadge kind="skill" />}
         title={data.name}
         subtitle={subtitleParts.join(" · ")}
         onBack={onBack}
-        meta={
-          <>
-            {dirty && <SaveBoundaryPill state="dirty" />}
-            <span className="hand-badge hand-badge--skill">{t("hand.kind.skill", "Skill")}</span>
-          </>
-        }
+        meta={<span className="hand-badge hand-badge--skill">{t("hand.kind.skill", "Skill")}</span>}
         actions={
           <ActionMenu
             ariaLabel={t("hand.action.more", "更多操作")}
@@ -444,8 +547,8 @@ function SkillDetailView(props: ResourceDetailProps & { data: SkillDetail; usage
         value={subTab}
         onChange={setSubTab}
         items={[
-          { id: "basic", label: t("hand.subtab.skillBasic", "基本与正文"), dirty },
-          { id: "tagsSource", label: t("hand.subtab.tagsSource", "标签与来源") },
+          { id: "basic", label: t("hand.subtab.skillBasic", "基本与正文"), dirty: basicDirty },
+          { id: "tagsSource", label: t("hand.subtab.tagsSource", "标签与来源"), dirty: tagsDirty },
           { id: "refs", label: t("hand.subtab.refs", "引用关系"), badge: parentCombos.length + usage.users.length || undefined },
         ]}
       />
@@ -460,7 +563,7 @@ function SkillDetailView(props: ResourceDetailProps & { data: SkillDetail; usage
             <>
               <ConfigSectionCard
                 title={t("hand.detail.overview", "基本信息与来源")}
-                badge={<SaveBoundaryPill state="locked" label={t("hand.pill.readonly", "原生只读来源")} />}
+                badge={<StatusBadge tone="idle">{t("hand.pill.readonly", "原生只读来源")}</StatusBadge>}
               >
                 <Notice
                   tone="info"
@@ -497,7 +600,6 @@ function SkillDetailView(props: ResourceDetailProps & { data: SkillDetail; usage
                   </>
                 }
                 count={data.entryFile}
-                badge={<SaveBoundaryPill state="locked" />}
               >
                 <pre className="hand-doc-card">{data.content}</pre>
               </ConfigSectionCard>
@@ -506,18 +608,7 @@ function SkillDetailView(props: ResourceDetailProps & { data: SkillDetail; usage
             <ConfigSectionCard
               title={t("hand.subtab.skillBasic", "基本与正文")}
               count={data.entryFile}
-              dirty={dirty}
-              badge={<SaveBoundaryPill state={dirty ? "dirty" : "active"} />}
-              footActions={
-                <CardSaveBar
-                  dirty={dirty}
-                  saving={saving}
-                  canSave={!saving}
-                  changeToken={card.changeToken}
-                  onSave={handleSaveSkill}
-                  onReset={card.reset}
-                />
-              }
+              dirty={basicDirty}
             >
               <div className="sp-form">
                 <div className="sp-form-row">
@@ -525,15 +616,15 @@ function SkillDetailView(props: ResourceDetailProps & { data: SkillDetail; usage
                     label={t("hand.form.name", "名称")}
                     htmlFor={`${idPrefix}-name`}
                     required
-                    error={!card.draft.name.trim() ? t("hand.val.nameRequired", "请输入名称。") : undefined}
+                    error={!pageDraft.draft.name.trim() ? t("hand.val.nameRequired", "请输入名称。") : undefined}
                     reserveMessageSlot
                   >
                     <input
                       id={`${idPrefix}-name`}
                       className="sp-input"
-                      value={card.draft.name}
-                      aria-invalid={!card.draft.name.trim() || undefined}
-                      onChange={(e) => card.patchDraft({ name: e.target.value })}
+                      value={pageDraft.draft.name}
+                      aria-invalid={!pageDraft.draft.name.trim() || undefined}
+                      onChange={(e) => pageDraft.patchDraft({ name: e.target.value })}
                     />
                   </Field>
                   <div className="hand-target-id-row">
@@ -546,13 +637,13 @@ function SkillDetailView(props: ResourceDetailProps & { data: SkillDetail; usage
                           <AiContextIndicator tooltip={t("hand.aiTip.skillTargetId", "该标识作为 Skill 名称与调用入口提供给 AI")} />
                         </>
                       }
-                      value={card.draft.targetId}
-                      onChange={(next) => card.patchDraft({ targetId: next })}
+                      value={pageDraft.draft.targetId}
+                      onChange={(next) => pageDraft.patchDraft({ targetId: next })}
                       required={false}
                       resetKey={data.id}
                     />
                     <CopyTargetIdButton
-                      value={card.draft.targetId.trim() || data.targetId}
+                      value={pageDraft.draft.targetId.trim() || data.targetId}
                       copied={copiedTargetId}
                       onCopy={(val) => void handleCopyTargetId(val)}
                     />
@@ -567,16 +658,16 @@ function SkillDetailView(props: ResourceDetailProps & { data: SkillDetail; usage
                   }
                   htmlFor={`${idPrefix}-content`}
                   required
-                  error={!card.draft.content.trim() ? t("hand.val.contentRequired", "请输入 SKILL.md 正文内容。") : undefined}
+                  error={!pageDraft.draft.content.trim() ? t("hand.val.contentRequired", "请输入 SKILL.md 正文内容。") : undefined}
                   reserveMessageSlot
                 >
                   <textarea
                     id={`${idPrefix}-content`}
                     className="sp-textarea hand-textarea"
                     rows={14}
-                    value={card.draft.content}
-                    aria-invalid={!card.draft.content.trim() || undefined}
-                    onChange={(e) => card.patchDraft({ content: e.target.value })}
+                    value={pageDraft.draft.content}
+                    aria-invalid={!pageDraft.draft.content.trim() || undefined}
+                    onChange={(e) => pageDraft.patchDraft({ content: e.target.value })}
                   />
                 </Field>
               </div>
@@ -587,16 +678,14 @@ function SkillDetailView(props: ResourceDetailProps & { data: SkillDetail; usage
         <ConfigSubTabPanel id="tagsSource" activeValue={subTab} idPrefix={`${idPrefix}-sub`}>
           <ResourceTaxonomyCard
             itemKey={`skill:${data.id}`}
-            userTags={tags}
+            userTags={pageDraft.draft.userTags}
             allTags={allTags}
+            dirty={tagsDirty}
             fromMarket={fromMarket}
             marketCategories={marketCategories}
-            onSaveUserTags={(next) => onSaveUserTags("skill", data.id, next)}
+            onChangeUserTags={(next) => pageDraft.patchDraft({ userTags: next })}
           />
-          <ConfigSectionCard
-            title={t("hand.detail.overview", "基本信息与来源")}
-            badge={<SaveBoundaryPill state="locked" />}
-          >
+          <ConfigSectionCard title={t("hand.detail.overview", "基本信息与来源")}>
             <PropList
               items={[
                 {
@@ -629,11 +718,26 @@ function SkillDetailView(props: ResourceDetailProps & { data: SkillDetail; usage
           <ConsumerUsageCard usage={usage} />
         </ConfigSubTabPanel>
       </div>
+
+      <PageSaveBar
+        mode="edit"
+        dirty={dirty}
+        saving={saving}
+        canSave={!saving}
+        dirtySections={dirtySections}
+        errorText={saveError}
+        changeToken={pageDraft.changeToken}
+        onSave={handleSaveSkill}
+        onReset={() => {
+          setSaveError(null);
+          pageDraft.reset();
+        }}
+      />
     </div>
   );
 }
 
-interface McpDraftSlice {
+interface McpPageDraft {
   name: string;
   targetId: string;
   transport: "stdio" | "http" | "sse";
@@ -643,13 +747,37 @@ interface McpDraftSlice {
   envText: string;
   url: string;
   headersText: string;
+  userTags: string[];
+  secretDrafts: Record<string, string>;
+  clearSecretKeys: string[];
+}
+
+function sameMcpConn(a: McpPageDraft, b: McpPageDraft): boolean {
+  return (
+    a.name === b.name &&
+    a.targetId === b.targetId &&
+    a.transport === b.transport &&
+    a.command === b.command &&
+    a.cwd === b.cwd &&
+    a.argsText === b.argsText &&
+    a.envText === b.envText &&
+    a.url === b.url &&
+    a.headersText === b.headersText
+  );
+}
+
+function sameMcpSecrets(a: McpPageDraft, b: McpPageDraft): boolean {
+  return (
+    deepEqualSlice(a.secretDrafts, b.secretDrafts) &&
+    deepEqualSlice([...a.clearSecretKeys].sort(), [...b.clearSecretKeys].sort())
+  );
 }
 
 function McpDetailView(props: ResourceDetailProps & { data: McpDetail; usage: ConsumerUsage }) {
   const {
     data, usage, active, justCreated, mcp, combinations, allTags,
     harnessRefreshTick, mcpSecretsResetTick,
-    onBack, onDirtyChange, onSaved, onJump, onJumpHarnessTab, onRefreshCurrentMcp, onSaveUserTags,
+    onBack, onDirtyChange, onSaved, onJump, onJumpHarnessTab, onRefreshCurrentMcp,
     onOpenPublish, onDeleteMcp,
   } = props;
   const locale = useUiLocale();
@@ -658,9 +786,15 @@ function McpDetailView(props: ResourceDetailProps & { data: McpDetail; usage: Co
   const idPrefix = useId();
   const [subTab, setSubTab] = useState<McpSubTab>("conn");
   const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
   const readOnly = Boolean(data.harnessSource);
 
-  const serverSlice = useMemo<McpDraftSlice>(
+  const summary = mcp.find((m) => m.id === data.id);
+  const marketCategories = readItemMarketCategories(data.marketCategories?.length ? data : (summary ?? data));
+  const fromMarket = Boolean(data.fromMarket ?? summary?.fromMarket);
+  const serverTags = useMemo(() => readItemUserTags(summary ?? data), [data, summary]);
+
+  const serverDraft = useMemo<McpPageDraft>(
     () => ({
       name: data.name,
       targetId: data.targetId,
@@ -671,15 +805,36 @@ function McpDetailView(props: ResourceDetailProps & { data: McpDetail; usage: Co
       envText: data.env.filter((r) => r.secret !== false).map((r) => r.key).join("\n"),
       url: data.url ?? "",
       headersText: data.headers.filter((r) => r.secret !== false).map((r) => r.key).join("\n"),
+      userTags: [...serverTags],
+      secretDrafts: {},
+      clearSecretKeys: [],
     }),
-    [data],
+    [data, serverTags],
   );
-  const card = useSectionCardState(serverSlice, { entityKey: data.id });
-  const dirty = !readOnly && card.dirty;
-  const pristineRef = useRef<{ id: string; slice: McpDraftSlice }>({ id: data.id, slice: serverSlice });
-  if (pristineRef.current.id !== data.id || !card.dirty) {
-    pristineRef.current = { id: data.id, slice: serverSlice };
-  }
+  const pageDraft = usePageDraftState(serverDraft, {
+    entityKey: data.id,
+    isEqual: (a, b) =>
+      readOnly
+        ? deepEqualSlice(a.userTags, b.userTags)
+        : sameMcpConn(a, b) && sameMcpSecrets(a, b) && deepEqualSlice(a.userTags, b.userTags),
+  });
+
+  const connDirty = !readOnly && !sameMcpConn(pageDraft.draft, pageDraft.baseline);
+  const secretsDirty = !readOnly && !sameMcpSecrets(pageDraft.draft, pageDraft.baseline);
+  const tagsDirty = !deepEqualSlice(pageDraft.draft.userTags, pageDraft.baseline.userTags);
+  const dirty = pageDraft.dirty;
+
+  useEffect(() => {
+    setSaveError(null);
+  }, [data.id, pageDraft.changeToken]);
+
+  useEffect(() => {
+    if (!mcpSecretsResetTick) return;
+    pageDraft.setDraft((prev) => {
+      if (Object.keys(prev.secretDrafts).length === 0 && prev.clearSecretKeys.length === 0) return prev;
+      return { ...prev, secretDrafts: {}, clearSecretKeys: [] };
+    });
+  }, [mcpSecretsResetTick, pageDraft]);
 
   useEffect(() => {
     onDirtyChange?.(dirty);
@@ -696,14 +851,43 @@ function McpDetailView(props: ResourceDetailProps & { data: McpDetail; usage: Co
     [locale],
   );
 
-  const summary = mcp.find((m) => m.id === data.id);
-  const marketCategories = readItemMarketCategories(data.marketCategories?.length ? data : (summary ?? data));
-  const fromMarket = Boolean(data.fromMarket ?? summary?.fromMarket);
-  const tags = readItemUserTags(summary ?? data);
+  const draftBindings = useMemo<ScopedBindingRow[]>(() => {
+    const existingRows: ScopedBindingRow[] = [
+      ...data.env.map((r) => ({ ...r, scopeKind: "env" as const })),
+      ...data.headers.map((r) => ({ ...r, scopeKind: "header" as const })),
+    ];
+    if (readOnly) return existingRows;
+    const scopeKind: "env" | "header" = pageDraft.draft.transport === "stdio" ? "env" : "header";
+    const rawKeysText = scopeKind === "env" ? pageDraft.draft.envText : pageDraft.draft.headersText;
+    let parsedKeys: string[];
+    try {
+      parsedKeys = credentialKeys(rawKeysText);
+    } catch {
+      return existingRows;
+    }
+    const existingByKey = new Map(
+      existingRows.filter((r) => r.scopeKind === scopeKind).map((r) => [r.key, r]),
+    );
+    const publicRows = existingRows.filter((r) => r.scopeKind === scopeKind && r.secret === false);
+    const secretRows: ScopedBindingRow[] = parsedKeys.map((key) => {
+      const matched = existingByKey.get(key);
+      if (matched && matched.secret !== false) return matched;
+      return { key, scopeKind, secret: true, configured: false, hint: "" };
+    });
+    return [...publicRows, ...secretRows];
+  }, [data.env, data.headers, pageDraft.draft.envText, pageDraft.draft.headersText, pageDraft.draft.transport, readOnly]);
+
   const parentCombos = combinations.filter((c) =>
     c.items.some((it) => it.collection === "tool-manager.mcp" && it.id === data.id),
   );
-  const missingSecretCount = [...data.env, ...data.headers].filter((r) => r.secret !== false && !r.configured).length;
+  const missingSecretCount = useMemo(() => {
+    const clearSet = new Set(pageDraft.draft.clearSecretKeys);
+    return draftBindings.filter(
+      (r) =>
+        r.secret !== false &&
+        (clearSet.has(r.key) || (!r.configured && !pageDraft.draft.secretDrafts[r.key]?.trim())),
+    ).length;
+  }, [draftBindings, pageDraft.draft.clearSecretKeys, pageDraft.draft.secretDrafts]);
   const entryStr =
     data.transport === "stdio" ? [data.command, ...(data.args ?? [])].filter(Boolean).join(" ") : (data.url ?? "");
   const subtitleParts = [
@@ -713,37 +897,143 @@ function McpDetailView(props: ResourceDetailProps & { data: McpDetail; usage: Co
     fromMarket ? marketSourceLabel() : null,
   ].filter(Boolean);
 
+  const dirtySections = useMemo<PageSaveBarDirtySection[]>(() => {
+    const list: PageSaveBarDirtySection[] = [];
+    if (connDirty) {
+      list.push({
+        id: "conn",
+        label: t("hand.subtab.mcpConn", "连接配置"),
+        onJump: () => setSubTab("conn"),
+      });
+    }
+    if (secretsDirty) {
+      list.push({
+        id: "secrets",
+        label: t("hand.subtab.mcpSecrets", "凭据与检测"),
+        onJump: () => setSubTab("secrets"),
+      });
+    }
+    if (tagsDirty) {
+      list.push({
+        id: "tags",
+        label: t("hand.detail.myTags", "我的标签"),
+        onJump: () => setSubTab("tagsSource"),
+      });
+    }
+    return list;
+  }, [connDirty, locale, secretsDirty, tagsDirty]);
+
+  const handleSetSecretDraft = (key: string, value: string | null) => {
+    pageDraft.setDraft((prev) => {
+      const nextDrafts = { ...prev.secretDrafts };
+      if (value === null || !value) {
+        delete nextDrafts[key];
+      } else {
+        nextDrafts[key] = value;
+      }
+      const nextClears = prev.clearSecretKeys.filter((k) => k !== key);
+      return { ...prev, secretDrafts: nextDrafts, clearSecretKeys: nextClears };
+    });
+  };
+
+  const handleToggleClearSecret = (key: string, clear: boolean) => {
+    pageDraft.setDraft((prev) => {
+      const nextDrafts = { ...prev.secretDrafts };
+      if (clear) delete nextDrafts[key];
+      const nextClears = clear
+        ? [...new Set([...prev.clearSecretKeys, key])].sort()
+        : prev.clearSecretKeys.filter((k) => k !== key);
+      return { ...prev, secretDrafts: nextDrafts, clearSecretKeys: nextClears };
+    });
+  };
+
   const handleSaveMcp = async () => {
-    if (!bridge || saving || readOnly) return;
-    const snap = card.draft;
+    if (!bridge || saving || !dirty) return;
+    const snap = pageDraft.draft;
+    const base = pageDraft.baseline;
+    setSaveError(null);
+    const tagErr = validateUserTagsDraft(snap.userTags);
+    if (tagErr) {
+      setSaveError(tagErr);
+      toast.push({ tone: "error", text: tagErr });
+      setSubTab("tagsSource");
+      return;
+    }
+
+    const entityId = data.id;
+    if (readOnly) {
+      if (!tagsDirty) return;
+      setSaving(true);
+      try {
+        const rec = await bridge.invoke<{ id: string }>("ui.mcp.save", {
+          id: entityId,
+          userTags: [...snap.userTags],
+        });
+        pageDraft.commit(snap, entityId);
+        await onSaved({
+          id: rec.id,
+          title: data.name,
+          meta: `${data.transport.toUpperCase()} · ${data.targetId || rec.id}`,
+        });
+      } catch (err) {
+        const msg = errorText(err);
+        setSaveError(msg);
+        toast.push({ tone: "error", text: msg });
+      } finally {
+        setSaving(false);
+      }
+      return;
+    }
+
     const trimmedName = snap.name.trim();
     if (!trimmedName) {
       const msg = t("hand.val.nameRequired", "请输入名称。");
+      setSaveError(msg);
       toast.push({ tone: "error", text: msg });
-      focusFormField(`${idPrefix}-name`);
+      setSubTab("conn");
+      window.requestAnimationFrame(() => focusFormField(`${idPrefix}-name`));
       return;
     }
     const idCheck = validateHikooIdInput(snap.targetId, { required: false });
     if (!idCheck.valid) {
+      setSaveError(idCheck.message);
       toast.push({ tone: "error", text: idCheck.message });
-      focusFormField(`${idPrefix}-target`);
+      setSubTab("conn");
+      window.requestAnimationFrame(() => focusFormField(`${idPrefix}-target`));
       return;
     }
     if (snap.transport === "stdio" && !snap.command.trim()) {
       const msg = t("hand.val.commandRequired", "请输入可执行命令。");
+      setSaveError(msg);
       toast.push({ tone: "error", text: msg });
-      focusFormField(`${idPrefix}-cmd`);
+      setSubTab("conn");
+      window.requestAnimationFrame(() => focusFormField(`${idPrefix}-cmd`));
       return;
     }
     if (snap.transport !== "stdio" && !snap.url.trim()) {
       const msg = t("hand.val.urlRequired", "请输入服务地址 URL。");
+      setSaveError(msg);
       toast.push({ tone: "error", text: msg });
-      focusFormField(`${idPrefix}-url`);
+      setSubTab("conn");
+      window.requestAnimationFrame(() => focusFormField(`${idPrefix}-url`));
       return;
     }
-    const pristine = pristineRef.current.slice;
-    const entityId = data.id;
-    const transportChanged = snap.transport !== pristine.transport;
+
+    let declaredKeys: string[];
+    try {
+      declaredKeys = credentialKeys(snap.transport === "stdio" ? snap.envText : snap.headersText);
+    } catch (err) {
+      const msg = errorText(err);
+      setSaveError(msg);
+      toast.push({ tone: "error", text: msg });
+      setSubTab("conn");
+      window.requestAnimationFrame(() =>
+        focusFormField(snap.transport === "stdio" ? `${idPrefix}-env` : `${idPrefix}-headers`),
+      );
+      return;
+    }
+
+    const transportChanged = snap.transport !== base.transport;
     setSaving(true);
     try {
       const trimmedTarget = snap.targetId.trim();
@@ -752,6 +1042,7 @@ function McpDetailView(props: ResourceDetailProps & { data: McpDetail; usage: Co
         name: trimmedName,
         ...(trimmedTarget ? { targetId: trimmedTarget } : {}),
         transport: snap.transport,
+        userTags: [...snap.userTags],
       };
       let sentEnv = false;
       let sentHeaders = false;
@@ -760,41 +1051,56 @@ function McpDetailView(props: ResourceDetailProps & { data: McpDetail; usage: Co
         payload.args = snap.argsText.split(/\r?\n/).filter((line) => line.length > 0);
         const trimmedCwd = snap.cwd.trim();
         if (trimmedCwd) payload.cwd = trimmedCwd;
-        const nextEnv = credentialKeys(snap.envText);
-        if (transportChanged || JSON.stringify(nextEnv) !== JSON.stringify(credentialKeys(pristine.envText))) {
-          payload.env = nextEnv;
+        if (transportChanged || JSON.stringify(declaredKeys) !== JSON.stringify(credentialKeys(base.envText))) {
+          payload.env = declaredKeys;
           sentEnv = true;
         }
       } else {
         payload.url = snap.url.trim();
-        const nextHeaders = credentialKeys(snap.headersText);
-        if (transportChanged || JSON.stringify(nextHeaders) !== JSON.stringify(credentialKeys(pristine.headersText))) {
-          payload.headers = nextHeaders;
+        if (transportChanged || JSON.stringify(declaredKeys) !== JSON.stringify(credentialKeys(base.headersText))) {
+          payload.headers = declaredKeys;
           sentHeaders = true;
         }
       }
-      const rec = await bridge.invoke<{ id: string }>("ui.mcp.save", payload);
-      const committed: McpDraftSlice = {
-        ...snap,
-        envText: sentEnv ? snap.envText : serverSlice.envText,
-        headersText: sentHeaders ? snap.headersText : serverSlice.headersText,
-      };
-      if (!sentEnv || !sentHeaders) {
-        card.setDraft((prev) => ({
-          ...prev,
-          envText: sentEnv ? prev.envText : serverSlice.envText,
-          headersText: sentHeaders ? prev.headersText : serverSlice.headersText,
-        }));
+
+      const declaredSet = new Set(declaredKeys);
+      const secretValues: Record<string, string> = {};
+      for (const [key, value] of Object.entries(snap.secretDrafts)) {
+        if (declaredSet.has(key) && value.trim()) {
+          secretValues[key] = value;
+        }
       }
-      card.commit(committed, entityId);
-      pristineRef.current = { id: entityId, slice: committed };
+      const clearSecretKeys = snap.clearSecretKeys.filter(
+        (key) => declaredSet.has(key) && !Object.hasOwn(secretValues, key),
+      );
+      if (Object.keys(secretValues).length > 0) payload.secretValues = secretValues;
+      if (clearSecretKeys.length > 0) payload.clearSecretKeys = clearSecretKeys;
+
+      const rec = await bridge.invoke<{ id: string }>("ui.mcp.save", payload);
+      const committed: McpPageDraft = {
+        ...snap,
+        envText: sentEnv ? snap.envText : serverDraft.envText,
+        headersText: sentHeaders ? snap.headersText : serverDraft.headersText,
+        secretDrafts: {},
+        clearSecretKeys: [],
+      };
+      pageDraft.setDraft((prev) => ({
+        ...prev,
+        envText: sentEnv ? prev.envText : serverDraft.envText,
+        headersText: sentHeaders ? prev.headersText : serverDraft.headersText,
+        secretDrafts: {},
+        clearSecretKeys: [],
+      }));
+      pageDraft.commit(committed, entityId);
       await onSaved({
         id: rec.id,
         title: trimmedName || rec.id,
         meta: `${snap.transport.toUpperCase()} · ${trimmedTarget || rec.id}`,
       });
     } catch (err) {
-      toast.push({ tone: "error", text: errorText(err) });
+      const msg = errorText(err);
+      setSaveError(msg);
+      toast.push({ tone: "error", text: msg });
     } finally {
       setSaving(false);
     }
@@ -803,18 +1109,13 @@ function McpDetailView(props: ResourceDetailProps & { data: McpDetail; usage: Co
   const panelClass = `spc-panel hand-detail-cards${justCreated ? " spc-unlock-enter" : ""}`;
 
   return (
-    <div className="sp-inspector" key={`mcp:${data.id}`}>
+    <div className="sp-inspector hand-detail-inspector" key={`mcp:${data.id}`}>
       <DetailBar
         leading={<KindLeadingBadge kind="mcp" />}
         title={data.name}
         subtitle={subtitleParts.join(" · ")}
         onBack={onBack}
-        meta={
-          <>
-            {dirty && <SaveBoundaryPill state="dirty" />}
-            <span className="hand-badge hand-badge--mcp">{data.transport.toUpperCase()}</span>
-          </>
-        }
+        meta={<span className="hand-badge hand-badge--mcp">{data.transport.toUpperCase()}</span>}
         actions={
           <ActionMenu
             ariaLabel={t("hand.action.more", "更多操作")}
@@ -846,14 +1147,15 @@ function McpDetailView(props: ResourceDetailProps & { data: McpDetail; usage: Co
         value={subTab}
         onChange={setSubTab}
         items={[
-          { id: "conn", label: t("hand.subtab.mcpConn", "连接配置"), dirty },
+          { id: "conn", label: t("hand.subtab.mcpConn", "连接配置"), dirty: connDirty },
           {
             id: "secrets",
             label: t("hand.subtab.mcpSecrets", "凭据与检测"),
+            dirty: secretsDirty,
             badge: missingSecretCount > 0 ? missingSecretCount : undefined,
             badgeTone: missingSecretCount > 0 ? "warn" : "default",
           },
-          { id: "tagsSource", label: t("hand.subtab.tagsSource", "标签与来源") },
+          { id: "tagsSource", label: t("hand.subtab.tagsSource", "标签与来源"), dirty: tagsDirty },
           { id: "refs", label: t("hand.subtab.refs", "引用关系"), badge: parentCombos.length + usage.users.length || undefined },
         ]}
       />
@@ -863,7 +1165,7 @@ function McpDetailView(props: ResourceDetailProps & { data: McpDetail; usage: Co
           {readOnly ? (
             <ConfigSectionCard
               title={t("hand.detail.mcpOverview", "连接概览与来源")}
-              badge={<SaveBoundaryPill state="locked" label={t("hand.pill.readonly", "原生只读来源")} />}
+              badge={<StatusBadge tone="idle">{t("hand.pill.readonly", "原生只读来源")}</StatusBadge>}
             >
               <PropList
                 items={[
@@ -899,19 +1201,8 @@ function McpDetailView(props: ResourceDetailProps & { data: McpDetail; usage: Co
           ) : (
             <ConfigSectionCard
               title={t("hand.subtab.mcpConn", "连接配置")}
-              subtitle={t("hand.form.mcpEditSub", "更新命令、地址或凭据键名后，请前往「凭据与检测」核对密钥并签认执行目标。")}
-              dirty={dirty}
-              badge={<SaveBoundaryPill state={dirty ? "dirty" : "active"} />}
-              footActions={
-                <CardSaveBar
-                  dirty={dirty}
-                  saving={saving}
-                  canSave={!saving}
-                  changeToken={card.changeToken}
-                  onSave={handleSaveMcp}
-                  onReset={card.reset}
-                />
-              }
+              subtitle={t("hand.form.mcpEditSubUnified", "更新命令、地址或凭据键名后，可在「凭据与检测」一并暂存密钥并由底部保存栏统一落盘。")}
+              dirty={connDirty}
             >
               <div className="sp-form">
                 <div className="sp-form-row">
@@ -919,15 +1210,15 @@ function McpDetailView(props: ResourceDetailProps & { data: McpDetail; usage: Co
                     label={t("hand.form.name", "名称")}
                     htmlFor={`${idPrefix}-name`}
                     required
-                    error={!card.draft.name.trim() ? t("hand.val.nameRequired", "请输入名称。") : undefined}
+                    error={!pageDraft.draft.name.trim() ? t("hand.val.nameRequired", "请输入名称。") : undefined}
                     reserveMessageSlot
                   >
                     <input
                       id={`${idPrefix}-name`}
                       className="sp-input"
-                      value={card.draft.name}
-                      aria-invalid={!card.draft.name.trim() || undefined}
-                      onChange={(e) => card.patchDraft({ name: e.target.value })}
+                      value={pageDraft.draft.name}
+                      aria-invalid={!pageDraft.draft.name.trim() || undefined}
+                      onChange={(e) => pageDraft.patchDraft({ name: e.target.value })}
                     />
                   </Field>
                   <ResourceIdField
@@ -944,8 +1235,8 @@ function McpDetailView(props: ResourceDetailProps & { data: McpDetail; usage: Co
                         />
                       </>
                     }
-                    value={card.draft.targetId}
-                    onChange={(next) => card.patchDraft({ targetId: next })}
+                    value={pageDraft.draft.targetId}
+                    onChange={(next) => pageDraft.patchDraft({ targetId: next })}
                     required={false}
                     resetKey={data.id}
                   />
@@ -955,33 +1246,33 @@ function McpDetailView(props: ResourceDetailProps & { data: McpDetail; usage: Co
                     id={`${idPrefix}-transport`}
                     ariaLabel={t("hand.detail.propTransport", "传输方式")}
                     options={transportOptions}
-                    value={card.draft.transport}
-                    onChange={(v) => card.patchDraft({ transport: v as McpDraftSlice["transport"] })}
+                    value={pageDraft.draft.transport}
+                    onChange={(v) => pageDraft.patchDraft({ transport: v as McpPageDraft["transport"] })}
                   />
                 </Field>
-                {card.draft.transport === "stdio" ? (
+                {pageDraft.draft.transport === "stdio" ? (
                   <>
                     <div className="sp-form-row">
                       <Field
                         label={t("hand.detail.propCommand", "执行入口")}
                         htmlFor={`${idPrefix}-cmd`}
                         required
-                        error={!card.draft.command.trim() ? t("hand.val.commandRequired", "请输入可执行命令。") : undefined}
+                        error={!pageDraft.draft.command.trim() ? t("hand.val.commandRequired", "请输入可执行命令。") : undefined}
                         reserveMessageSlot
                       >
                         <input
                           id={`${idPrefix}-cmd`}
                           className="sp-input sp-input--mono"
-                          value={card.draft.command}
-                          aria-invalid={!card.draft.command.trim() || undefined}
+                          value={pageDraft.draft.command}
+                          aria-invalid={!pageDraft.draft.command.trim() || undefined}
                           placeholder="npx"
-                          onChange={(e) => card.patchDraft({ command: e.target.value })}
+                          onChange={(e) => pageDraft.patchDraft({ command: e.target.value })}
                         />
                       </Field>
                       <McpCwdField
                         id={`${idPrefix}-cwd`}
-                        value={card.draft.cwd}
-                        onChange={(next) => card.patchDraft({ cwd: next })}
+                        value={pageDraft.draft.cwd}
+                        onChange={(next) => pageDraft.patchDraft({ cwd: next })}
                       />
                     </div>
                     <Field label={t("hand.form.argsLabel", "启动参数（每行一项）")} htmlFor={`${idPrefix}-args`}>
@@ -989,8 +1280,8 @@ function McpDetailView(props: ResourceDetailProps & { data: McpDetail; usage: Co
                         id={`${idPrefix}-args`}
                         className="sp-textarea sp-input--mono"
                         rows={4}
-                        value={card.draft.argsText}
-                        onChange={(e) => card.patchDraft({ argsText: e.target.value })}
+                        value={pageDraft.draft.argsText}
+                        onChange={(e) => pageDraft.patchDraft({ argsText: e.target.value })}
                       />
                     </Field>
                     <Field label={t("hand.form.envKeysLabel", "环境变量凭据键名（每行一个，值在「凭据与检测」存入 Vault）")} htmlFor={`${idPrefix}-env`}>
@@ -998,9 +1289,9 @@ function McpDetailView(props: ResourceDetailProps & { data: McpDetail; usage: Co
                         id={`${idPrefix}-env`}
                         className="sp-textarea sp-input--mono"
                         rows={3}
-                        value={card.draft.envText}
+                        value={pageDraft.draft.envText}
                         placeholder="GITHUB_TOKEN"
-                        onChange={(e) => card.patchDraft({ envText: e.target.value })}
+                        onChange={(e) => pageDraft.patchDraft({ envText: e.target.value })}
                       />
                     </Field>
                   </>
@@ -1010,16 +1301,16 @@ function McpDetailView(props: ResourceDetailProps & { data: McpDetail; usage: Co
                       label={t("hand.detail.propUrl", "服务地址")}
                       htmlFor={`${idPrefix}-url`}
                       required
-                      error={!card.draft.url.trim() ? t("hand.val.urlRequired", "请输入服务地址 URL。") : undefined}
+                      error={!pageDraft.draft.url.trim() ? t("hand.val.urlRequired", "请输入服务地址 URL。") : undefined}
                       reserveMessageSlot
                     >
                       <input
                         id={`${idPrefix}-url`}
                         className="sp-input sp-input--mono"
-                        value={card.draft.url}
-                        aria-invalid={!card.draft.url.trim() || undefined}
+                        value={pageDraft.draft.url}
+                        aria-invalid={!pageDraft.draft.url.trim() || undefined}
                         placeholder="https://example.com/mcp"
-                        onChange={(e) => card.patchDraft({ url: e.target.value })}
+                        onChange={(e) => pageDraft.patchDraft({ url: e.target.value })}
                       />
                     </Field>
                     <Field label={t("hand.form.headerKeysLabel", "请求头凭据键名（每行一个，值在「凭据与检测」存入 Vault）")} htmlFor={`${idPrefix}-headers`}>
@@ -1027,9 +1318,9 @@ function McpDetailView(props: ResourceDetailProps & { data: McpDetail; usage: Co
                         id={`${idPrefix}-headers`}
                         className="sp-textarea sp-input--mono"
                         rows={3}
-                        value={card.draft.headersText}
+                        value={pageDraft.draft.headersText}
                         placeholder="Authorization"
-                        onChange={(e) => card.patchDraft({ headersText: e.target.value })}
+                        onChange={(e) => pageDraft.patchDraft({ headersText: e.target.value })}
                       />
                     </Field>
                   </>
@@ -1044,6 +1335,12 @@ function McpDetailView(props: ResourceDetailProps & { data: McpDetail; usage: Co
             mcp={data}
             active={active && subTab === "secrets"}
             readOnly={readOnly}
+            dirty={secretsDirty}
+            draftBindings={draftBindings}
+            secretDrafts={pageDraft.draft.secretDrafts}
+            clearSecretKeys={pageDraft.draft.clearSecretKeys}
+            onSetSecretDraft={handleSetSecretDraft}
+            onToggleClearSecret={handleToggleClearSecret}
             harnessRefreshTick={harnessRefreshTick}
             secretsResetTick={mcpSecretsResetTick}
             onRefreshMcp={onRefreshCurrentMcp}
@@ -1054,16 +1351,14 @@ function McpDetailView(props: ResourceDetailProps & { data: McpDetail; usage: Co
         <ConfigSubTabPanel id="tagsSource" activeValue={subTab} idPrefix={`${idPrefix}-sub`}>
           <ResourceTaxonomyCard
             itemKey={`mcp:${data.id}`}
-            userTags={tags}
+            userTags={pageDraft.draft.userTags}
             allTags={allTags}
+            dirty={tagsDirty}
             fromMarket={fromMarket}
             marketCategories={marketCategories}
-            onSaveUserTags={(next) => onSaveUserTags("mcp", data.id, next)}
+            onChangeUserTags={(next) => pageDraft.patchDraft({ userTags: next })}
           />
-          <ConfigSectionCard
-            title={t("hand.detail.mcpOverview", "连接概览与来源")}
-            badge={<SaveBoundaryPill state="locked" />}
-          >
+          <ConfigSectionCard title={t("hand.detail.mcpOverview", "连接概览与来源")}>
             <PropList
               items={[
                 {
@@ -1093,29 +1388,46 @@ function McpDetailView(props: ResourceDetailProps & { data: McpDetail; usage: Co
           <ConsumerUsageCard usage={usage} />
         </ConfigSubTabPanel>
       </div>
+
+      <PageSaveBar
+        mode="edit"
+        dirty={dirty}
+        saving={saving}
+        canSave={!saving}
+        dirtySections={dirtySections}
+        errorText={saveError}
+        changeToken={pageDraft.changeToken}
+        onSave={handleSaveMcp}
+        onReset={() => {
+          setSaveError(null);
+          pageDraft.reset();
+        }}
+      />
     </div>
   );
 }
 
-interface ComboDraftSlice {
+interface ComboPageDraft {
   name: string;
   description: string;
   chosen: string[];
+  userTags: string[];
 }
 
 function ComboDetailView(props: ResourceDetailProps & { data: CombinationRecord; usage: ConsumerUsage }) {
   const {
     data, usage, justCreated, skills, mcp, combinations, allTags,
-    onBack, onDirtyChange, onSaved, onJump, onSaveUserTags, onDeleteCombo,
+    onBack, onDirtyChange, onSaved, onJump, onDeleteCombo,
     onLaunchCombo,
   } = props;
-  useUiLocale();
+  const locale = useUiLocale();
   const bridge = useUiBridge();
   const toast = usePaperToast();
   const idPrefix = useId();
   const [subTab, setSubTab] = useState<ComboSubTab>("basic");
   const [filterText, setFilterText] = useState("");
   const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
   const [expandedKeys, setExpandedKeys] = useState<ReadonlySet<string>>(() => new Set());
   const expandedKeysRef = useRef<ReadonlySet<string>>(expandedKeys);
   expandedKeysRef.current = expandedKeys;
@@ -1134,24 +1446,42 @@ function ComboDetailView(props: ResourceDetailProps & { data: CombinationRecord;
   const digestByKeyRef = useRef(digestByKey);
   digestByKeyRef.current = digestByKey;
 
-  const serverSlice = useMemo<ComboDraftSlice>(
+  const comboSummary = combinations.find((c) => c.id === data.id);
+  const marketCategories = readItemMarketCategories(data.marketCategories?.length ? data : (comboSummary ?? data));
+  const fromMarket = Boolean(data.fromMarket ?? comboSummary?.fromMarket);
+  const serverComboTags = useMemo(() => readItemUserTags(comboSummary ?? data), [comboSummary, data]);
+
+  const serverDraft = useMemo<ComboPageDraft>(
     () => ({
       name: data.name,
       description: data.description ?? "",
       chosen: data.items.map((r) => `${r.collection}|${r.id}`),
+      userTags: [...serverComboTags],
     }),
-    [data],
+    [data, serverComboTags],
   );
-  const card = useSectionCardState(serverSlice, { entityKey: data.id });
-  const dirty = card.dirty;
-  const pristineRef = useRef<{ id: string; slice: ComboDraftSlice; revision: string }>({
+  const pageDraft = usePageDraftState(serverDraft, {
+    entityKey: data.id,
+    isEqual: deepEqualSlice,
+  });
+  const basicDirty =
+    pageDraft.draft.name !== pageDraft.baseline.name ||
+    pageDraft.draft.description !== pageDraft.baseline.description ||
+    !deepEqualSlice(pageDraft.draft.chosen, pageDraft.baseline.chosen);
+  const tagsDirty = !deepEqualSlice(pageDraft.draft.userTags, pageDraft.baseline.userTags);
+  const dirty = pageDraft.dirty;
+
+  const revisionRef = useRef<{ id: string; revision: string }>({
     id: data.id,
-    slice: serverSlice,
     revision: data.revision,
   });
-  if (pristineRef.current.id !== data.id || !card.dirty) {
-    pristineRef.current = { id: data.id, slice: serverSlice, revision: data.revision };
+  if (revisionRef.current.id !== data.id || !basicDirty) {
+    revisionRef.current = { id: data.id, revision: data.revision };
   }
+
+  useEffect(() => {
+    setSaveError(null);
+  }, [data.id, pageDraft.changeToken]);
 
   useEffect(() => {
     comboEpochRef.current += 1;
@@ -1179,10 +1509,6 @@ function ComboDetailView(props: ResourceDetailProps & { data: CombinationRecord;
 
   useEffect(() => () => onDirtyChange?.(false), [onDirtyChange]);
 
-  const comboSummary = combinations.find((c) => c.id === data.id);
-  const marketCategories = readItemMarketCategories(data.marketCategories?.length ? data : (comboSummary ?? data));
-  const fromMarket = Boolean(data.fromMarket ?? comboSummary?.fromMarket);
-  const comboTags = readItemUserTags(comboSummary ?? data);
   const comboSubtitle = [
     t("hand.card.toolsCount", "{count} 项工具", { count: data.items.length }),
     `rev ${data.revision.slice(0, 10)}`,
@@ -1205,16 +1531,35 @@ function ComboDetailView(props: ResourceDetailProps & { data: CombinationRecord;
     () => mcp.filter((m) => !q || `${m.title} ${m.id}`.toLowerCase().includes(q)),
     [mcp, q],
   );
-  const chosenSet = useMemo(() => new Set(card.draft.chosen), [card.draft.chosen]);
+  const chosenSet = useMemo(() => new Set(pageDraft.draft.chosen), [pageDraft.draft.chosen]);
 
   const toggleItem = (key: string, checked: boolean) => {
-    card.setDraft((prev) => ({
+    pageDraft.setDraft((prev) => ({
       ...prev,
       chosen: checked
         ? (prev.chosen.includes(key) ? prev.chosen : [...prev.chosen, key])
         : prev.chosen.filter((k) => k !== key),
     }));
   };
+
+  const dirtySections = useMemo<PageSaveBarDirtySection[]>(() => {
+    const list: PageSaveBarDirtySection[] = [];
+    if (basicDirty) {
+      list.push({
+        id: "basic",
+        label: t("hand.subtab.comboBasic", "基本与条目"),
+        onJump: () => setSubTab("basic"),
+      });
+    }
+    if (tagsDirty) {
+      list.push({
+        id: "tags",
+        label: t("hand.detail.myTags", "我的标签"),
+        onJump: () => setSubTab("tagsRefs"),
+      });
+    }
+    return list;
+  }, [basicDirty, locale, tagsDirty]);
 
   const fetchItemPreview = async (kind: "skill" | "mcp", id: string, force = false, digestOverride?: string) => {
     if (!bridge) return;
@@ -1312,56 +1657,73 @@ function ComboDetailView(props: ResourceDetailProps & { data: CombinationRecord;
   };
 
   const handleSaveCombo = async () => {
-    if (!bridge || saving) return;
-    const snap = card.draft;
+    if (!bridge || saving || !dirty) return;
+    const snap = pageDraft.draft;
+    const base = pageDraft.baseline;
+    setSaveError(null);
+    const tagErr = validateUserTagsDraft(snap.userTags);
+    if (tagErr) {
+      setSaveError(tagErr);
+      toast.push({ tone: "error", text: tagErr });
+      setSubTab("tagsRefs");
+      return;
+    }
     const trimmedName = snap.name.trim();
     if (!trimmedName) {
       const msg = t("hand.val.nameRequired", "请输入名称。");
+      setSaveError(msg);
       toast.push({ tone: "error", text: msg });
-      focusFormField(`${idPrefix}-cname`);
+      setSubTab("basic");
+      window.requestAnimationFrame(() => focusFormField(`${idPrefix}-cname`));
       return;
     }
-    const pristine = pristineRef.current;
     const entityId = data.id;
+    const itemsChanged = !deepEqualSlice(snap.chosen, base.chosen);
+    const items = itemsChanged
+      ? (() => {
+          const existingVersions = new Map(
+            data.items.filter((item) => item.version).map((item) => [`${item.collection}|${item.id}`, item.version!]),
+          );
+          return snap.chosen.map((raw) => {
+            const [collection, id] = raw.split("|");
+            const version = existingVersions.get(raw);
+            return version ? { collection, id, version } : { collection, id };
+          });
+        })()
+      : data.items;
+    if (items.length === 0) {
+      const msg = t("hand.form.comboNeedOne", "请至少选择一项 Skill 或 MCP。");
+      setSaveError(msg);
+      toast.push({ tone: "error", text: msg });
+      setSubTab("basic");
+      return;
+    }
     setSaving(true);
     try {
-      const itemsChanged =
-        snap.chosen.length !== pristine.slice.chosen.length ||
-        snap.chosen.some((k, i) => k !== pristine.slice.chosen[i]);
-      const items = itemsChanged
-        ? (() => {
-            const existingVersions = new Map(
-              data.items.filter((item) => item.version).map((item) => [`${item.collection}|${item.id}`, item.version!]),
-            );
-            return snap.chosen.map((raw) => {
-              const [collection, id] = raw.split("|");
-              const version = existingVersions.get(raw);
-              return version ? { collection, id, version } : { collection, id };
-            });
-          })()
-        : data.items;
-      if (items.length === 0) throw new Error(t("hand.form.comboNeedOne", "请至少选择一项 Skill 或 MCP。"));
       const trimmedDesc = snap.description.trim();
       const rec = await bridge.invoke<{ id: string }>("ui.combinations.save", {
         id: entityId,
-        expectedRevision: itemsChanged ? pristine.revision : data.revision,
+        expectedRevision: itemsChanged ? revisionRef.current.revision : data.revision,
         name: trimmedName,
         ...(trimmedDesc ? { description: trimmedDesc } : {}),
+        userTags: [...snap.userTags],
         items,
       });
-      const committed: ComboDraftSlice = itemsChanged ? snap : { ...snap, chosen: serverSlice.chosen };
+      const committed: ComboPageDraft = itemsChanged ? snap : { ...snap, chosen: serverDraft.chosen };
       if (!itemsChanged) {
-        card.setDraft((prev) => ({ ...prev, chosen: serverSlice.chosen }));
+        pageDraft.setDraft((prev) => ({ ...prev, chosen: serverDraft.chosen }));
       }
-      card.commit(committed, entityId);
-      pristineRef.current = { id: entityId, slice: committed, revision: data.revision };
+      pageDraft.commit(committed, entityId);
+      revisionRef.current = { id: entityId, revision: data.revision };
       await onSaved({
         id: rec.id,
         title: trimmedName || rec.id,
         meta: t("hand.card.toolsCount", "{count} 项工具", { count: items.length }),
       });
     } catch (err) {
-      toast.push({ tone: "error", text: errorText(err) });
+      const msg = errorText(err);
+      setSaveError(msg);
+      toast.push({ tone: "error", text: msg });
     } finally {
       setSaving(false);
     }
@@ -1370,18 +1732,13 @@ function ComboDetailView(props: ResourceDetailProps & { data: CombinationRecord;
   const panelClass = `spc-panel hand-detail-cards${justCreated ? " spc-unlock-enter" : ""}`;
 
   return (
-    <div className="sp-inspector" key={`combination:${data.id}`}>
+    <div className="sp-inspector hand-detail-inspector" key={`combination:${data.id}`}>
       <DetailBar
         leading={<KindLeadingBadge kind="combination" />}
         title={data.name}
         subtitle={comboSubtitle}
         onBack={onBack}
-        meta={
-          <>
-            {dirty && <SaveBoundaryPill state="dirty" />}
-            <span className="hand-badge hand-badge--combo">{t("hand.kind.comboShort", "组合")}</span>
-          </>
-        }
+        meta={<span className="hand-badge hand-badge--combo">{t("hand.kind.comboShort", "组合")}</span>}
         actions={
           <>
             {onLaunchCombo && (
@@ -1415,8 +1772,8 @@ function ComboDetailView(props: ResourceDetailProps & { data: CombinationRecord;
         value={subTab}
         onChange={setSubTab}
         items={[
-          { id: "basic", label: t("hand.subtab.comboBasic", "基本与条目"), dirty, badge: card.draft.chosen.length },
-          { id: "tagsRefs", label: t("hand.subtab.comboTagsRefs", "标签与引用"), badge: usage.users.length || undefined },
+          { id: "basic", label: t("hand.subtab.comboBasic", "基本与条目"), dirty: basicDirty, badge: pageDraft.draft.chosen.length },
+          { id: "tagsRefs", label: t("hand.subtab.comboTagsRefs", "标签与引用"), dirty: tagsDirty, badge: usage.users.length || undefined },
         ]}
       />
 
@@ -1424,19 +1781,8 @@ function ComboDetailView(props: ResourceDetailProps & { data: CombinationRecord;
         <ConfigSubTabPanel id="basic" activeValue={subTab} idPrefix={`${idPrefix}-sub`}>
           <ConfigSectionCard
             title={t("hand.detail.comboOverview", "包含的工具条目")}
-            count={card.draft.chosen.length}
-            dirty={dirty}
-            badge={<SaveBoundaryPill state={dirty ? "dirty" : "active"} />}
-            footActions={
-              <CardSaveBar
-                dirty={dirty}
-                saving={saving}
-                canSave={!saving}
-                changeToken={card.changeToken}
-                onSave={handleSaveCombo}
-                onReset={card.reset}
-              />
-            }
+            count={pageDraft.draft.chosen.length}
+            dirty={basicDirty}
           >
             <div className="sp-form">
               <div className="sp-form-row">
@@ -1444,23 +1790,23 @@ function ComboDetailView(props: ResourceDetailProps & { data: CombinationRecord;
                   label={t("hand.form.name", "名称")}
                   htmlFor={`${idPrefix}-cname`}
                   required
-                  error={!card.draft.name.trim() ? t("hand.val.nameRequired", "请输入名称。") : undefined}
+                  error={!pageDraft.draft.name.trim() ? t("hand.val.nameRequired", "请输入名称。") : undefined}
                   reserveMessageSlot
                 >
                   <input
                     id={`${idPrefix}-cname`}
                     className="sp-input"
-                    value={card.draft.name}
-                    aria-invalid={!card.draft.name.trim() || undefined}
-                    onChange={(e) => card.patchDraft({ name: e.target.value })}
+                    value={pageDraft.draft.name}
+                    aria-invalid={!pageDraft.draft.name.trim() || undefined}
+                    onChange={(e) => pageDraft.patchDraft({ name: e.target.value })}
                   />
                 </Field>
                 <Field label={t("hand.detail.propDesc", "组合说明")} htmlFor={`${idPrefix}-cdesc`}>
                   <input
                     id={`${idPrefix}-cdesc`}
                     className="sp-input"
-                    value={card.draft.description}
-                    onChange={(e) => card.patchDraft({ description: e.target.value })}
+                    value={pageDraft.draft.description}
+                    onChange={(e) => pageDraft.patchDraft({ description: e.target.value })}
                   />
                 </Field>
               </div>
@@ -1592,15 +1938,31 @@ function ComboDetailView(props: ResourceDetailProps & { data: CombinationRecord;
         <ConfigSubTabPanel id="tagsRefs" activeValue={subTab} idPrefix={`${idPrefix}-sub`}>
           <ResourceTaxonomyCard
             itemKey={`combination:${data.id}`}
-            userTags={comboTags}
+            userTags={pageDraft.draft.userTags}
             allTags={allTags}
+            dirty={tagsDirty}
             fromMarket={fromMarket}
             marketCategories={marketCategories}
-            onSaveUserTags={(next) => onSaveUserTags("combination", data.id, next)}
+            onChangeUserTags={(next) => pageDraft.patchDraft({ userTags: next })}
           />
           <ConsumerUsageCard usage={usage} />
         </ConfigSubTabPanel>
       </div>
+
+      <PageSaveBar
+        mode="edit"
+        dirty={dirty}
+        saving={saving}
+        canSave={!saving}
+        dirtySections={dirtySections}
+        errorText={saveError}
+        changeToken={pageDraft.changeToken}
+        onSave={handleSaveCombo}
+        onReset={() => {
+          setSaveError(null);
+          pageDraft.reset();
+        }}
+      />
     </div>
   );
 }
