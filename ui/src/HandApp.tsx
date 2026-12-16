@@ -536,16 +536,32 @@ function HandAppInner() {
                 });
               }
             }}
-            renderPostInstallActions={() => (
-              <Button
-                size="small"
-                variant="primary"
-                onClick={() => {
-                  void bridge?.invoke("shell.navigate", { pageId: "written-chat", section: "chat" }).catch(() => undefined);
-                }}
-              >
-                {t("hand.market.goChat", "去对话中使用")}
-              </Button>
+            renderPostInstallActions={(pkg) => (
+              <>
+                {pkg.targets
+                  .filter((target) => target.kind === "skill" || target.kind === "mcp")
+                  .map((target) => (
+                    <Button
+                      key={`hand-local-${target.kind}-${target.id}`}
+                      size="small"
+                      variant="primary"
+                      onClick={() => handleJumpResource({ kind: target.kind as "skill" | "mcp", id: target.id })}
+                    >
+                      {t("hand.market.viewLocalBtn", "前往 AI之手 查看")}
+                    </Button>
+                  ))}
+                {surface !== "standalone" && (
+                  <Button
+                    size="small"
+                    variant="quiet"
+                    onClick={() => {
+                      void bridge?.invoke("shell.navigate", { pageId: "written-chat", section: "chat" }).catch(() => undefined);
+                    }}
+                  >
+                    {t("hand.market.goChat", "去对话中使用")}
+                  </Button>
+                )}
+              </>
             )}
           />
         </div>

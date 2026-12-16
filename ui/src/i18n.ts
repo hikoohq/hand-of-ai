@@ -17,6 +17,8 @@ const HAND_MESSAGES: MessageBundle = {
   "hand.market.noLocalTargets": { "zh-CN": "采用回执中没有本机资源。", en: "The installation receipt contains no local resources." },
   "hand.market.unexpectedTarget": { "zh-CN": "采用回执未返回 Skill 或 MCP。", en: "Expected a Skill or MCP in the installation receipt." },
   "hand.market.targetMismatch": { "zh-CN": "本机资源与采用回执不符。", en: "The local resource does not match the installation receipt." },
+  "hand.market.viewLocalBtn": { "zh-CN": "前往 AI之手 查看", en: "Open in Hand of AI" },
+  "hand.market.goChat": { "zh-CN": "去对话中使用", en: "Use in chat" },
   "hand.market.cloudstone": { "zh-CN": "AI 市集", en: "Market of AI" },
   "hand.market.official": { "zh-CN": "AI 市集", en: "Market of AI" },
 
