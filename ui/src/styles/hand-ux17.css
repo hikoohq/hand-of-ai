@@ -105,6 +105,18 @@
   overflow-wrap: anywhere;
 }
 
+.hand-target-id-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 8px;
+  align-items: start;
+  min-width: 0;
+}
+
+.hand-target-id-row .hand-copy-id-btn {
+  margin-top: calc(var(--sp-text-meta, 0.8125rem) * 1.35 + 6px + 2px);
+}
+
 .hand-copy-id-btn {
   padding-inline: 8px;
   flex-shrink: 0;

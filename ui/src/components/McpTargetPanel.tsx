@@ -9,9 +9,9 @@ import {
   Select,
   StatusBadge,
   useHostSurface,
+  usePaperToast,
   useUiBridge,
   useUiLocale,
-  type NoticeTone,
 } from "@hikoo-core/ai-weaver-ui/react";
 import {
   errorText,
@@ -21,12 +21,6 @@ import {
   type McpPreviewResult,
 } from "../hand-types.js";
 import { t } from "../i18n.js";
-
-interface StatusBanner {
-  tone: NoticeTone;
-  title?: string;
-  text: string;
-}
 
 export interface McpTargetPanelProps {
   mcp: McpDetail;
@@ -48,6 +42,7 @@ export function McpTargetPanel({
   useUiLocale();
   const bridge = useUiBridge();
   const surface = useHostSurface();
+  const toast = usePaperToast();
   const harnessSelectId = useId();
 
   const [harnesses, setHarnesses] = useState<HarnessSummary[]>([]);
@@ -58,7 +53,6 @@ export function McpTargetPanel({
   const [previewLoading, setPreviewLoading] = useState(false);
   const [approving, setApproving] = useState(false);
   const [checking, setChecking] = useState(false);
-  const [banner, setBanner] = useState<StatusBanner | null>(null);
 
   const previewSeqRef = useRef(0);
   const harnessSeqRef = useRef(0);
@@ -66,10 +60,6 @@ export function McpTargetPanel({
   mcpIdRef.current = mcp.id;
   const harnessIdRef = useRef(harnessId);
   harnessIdRef.current = harnessId;
-
-  useEffect(() => {
-    setBanner(null);
-  }, [mcp.id]);
 
   useEffect(() => {
     setApproving(false);
@@ -91,18 +81,18 @@ export function McpTargetPanel({
       });
     } catch (err) {
       if (seq !== harnessSeqRef.current) return;
-      setBanner({ tone: "error", text: errorText(err) });
+      toast.push({ tone: "error", text: errorText(err) });
     } finally {
       if (seq === harnessSeqRef.current) setHarnessesReady(true);
     }
-  }, [bridge]);
+  }, [bridge, toast]);
 
   useEffect(() => {
     void loadHarnesses();
   }, [loadHarnesses, harnessRefreshTick]);
 
   const loadPreview = useCallback(
-    async (targetHarnessId: string, clearBanner: boolean) => {
+    async (targetHarnessId: string) => {
       const seq = ++previewSeqRef.current;
       const targetKey = targetHarnessId ? `${mcp.id}:${targetHarnessId}` : null;
       if (!bridge || !targetHarnessId) {
@@ -112,7 +102,6 @@ export function McpTargetPanel({
         return null;
       }
       setPreviewLoading(true);
-      if (clearBanner) setBanner(null);
       try {
         const next = await bridge.invoke<McpPreviewResult>("ui.mcp.preview", {
           id: mcp.id,
@@ -126,17 +115,17 @@ export function McpTargetPanel({
         if (seq !== previewSeqRef.current) return null;
         setPreview(null);
         setPreviewReadyKey(targetKey);
-        setBanner({ tone: "error", text: errorText(err) });
+        toast.push({ tone: "error", text: errorText(err) });
         return null;
       } finally {
         if (seq === previewSeqRef.current) setPreviewLoading(false);
       }
     },
-    [bridge, mcp.id],
+    [bridge, mcp.id, toast],
   );
 
   useEffect(() => {
-    void loadPreview(harnessId, true);
+    void loadPreview(harnessId);
   }, [harnessId, mcp.digest, loadPreview]);
 
   const handleConfirmTarget = async () => {
@@ -145,7 +134,6 @@ export function McpTargetPanel({
     const reqHarnessId = harnessId;
     const reqDigest = preview.digest;
     setApproving(true);
-    setBanner(null);
     try {
       await bridge.invoke("ui.mcp.confirm", {
         id: reqMcpId,
@@ -153,18 +141,18 @@ export function McpTargetPanel({
         digest: reqDigest,
       });
       if (mcpIdRef.current !== reqMcpId || harnessIdRef.current !== reqHarnessId) return;
-      await loadPreview(reqHarnessId, false);
+      await loadPreview(reqHarnessId);
       if (mcpIdRef.current !== reqMcpId || harnessIdRef.current !== reqHarnessId) return;
-      setBanner({
+      toast.push({
         tone: "ok",
         title: t("hand.target.savedTitle", "目标签认已保存"),
         text: t("hand.target.savedText", "该 MCP 与所选 Harness 的绑定摘要已生效，可直接检查连接或启动会话。"),
       });
     } catch (err) {
       if (mcpIdRef.current !== reqMcpId || harnessIdRef.current !== reqHarnessId) return;
-      await loadPreview(reqHarnessId, false);
+      await loadPreview(reqHarnessId);
       if (mcpIdRef.current !== reqMcpId || harnessIdRef.current !== reqHarnessId) return;
-      setBanner({ tone: "error", title: t("hand.target.approveFail", "签认失败"), text: errorText(err) });
+      toast.push({ tone: "error", title: t("hand.target.approveFail", "签认失败"), text: errorText(err) });
     } finally {
       if (mcpIdRef.current === reqMcpId && harnessIdRef.current === reqHarnessId) setApproving(false);
     }
@@ -175,11 +163,11 @@ export function McpTargetPanel({
     const reqMcpId = mcp.id;
     const reqHarnessId = harnessId;
     if (!reqHarnessId) {
-      setBanner({ tone: "warn", text: t("hand.target.needHarness", "请先登记并选择一个 Harness 安装后再检查连接。") });
+      toast.push({ tone: "warn", text: t("hand.target.needHarness", "请先登记并选择一个 Harness 安装后再检查连接。") });
       return;
     }
     if (missingSecretKeys.length > 0) {
-      setBanner({
+      toast.push({
         tone: "warn",
         title: t("hand.target.missingSecTitle", "尚有未录入的密钥"),
         text: t("hand.target.missingSecText", "请先在上方录入 {keys}，再执行连接检查。", { keys: missingSecretKeys.join(", ") }),
@@ -187,7 +175,7 @@ export function McpTargetPanel({
       return;
     }
     if (!preview?.granted) {
-      setBanner({
+      toast.push({
         tone: "warn",
         title: t("hand.target.needApproveTitle", "当前目标尚未签认"),
         text: t("hand.target.needApproveText", "请先核对下方执行目标并点击「签认当前目标」，再执行连接检查。"),
@@ -195,11 +183,10 @@ export function McpTargetPanel({
       return;
     }
     setChecking(true);
-    setBanner(null);
     try {
       const res = await bridge.invoke<McpCheckResult>("ui.mcp.check", { id: reqMcpId, harnessId: reqHarnessId });
       if (mcpIdRef.current !== reqMcpId || harnessIdRef.current !== reqHarnessId) return;
-      setBanner(
+      toast.push(
         res.status === "ok"
           ? {
               tone: "ok",
@@ -214,11 +201,11 @@ export function McpTargetPanel({
       );
     } catch (err) {
       if (mcpIdRef.current !== reqMcpId || harnessIdRef.current !== reqHarnessId) return;
-      setBanner({ tone: "error", title: t("hand.target.errTitle", "连接检查失败"), text: errorText(err) });
+      toast.push({ tone: "error", title: t("hand.target.errTitle", "连接检查失败"), text: errorText(err) });
     } finally {
       if (mcpIdRef.current === reqMcpId && harnessIdRef.current === reqHarnessId) setChecking(false);
     }
-  }, [bridge, checking, harnessId, mcp.id, missingSecretKeys, preview?.granted]);
+  }, [bridge, checking, harnessId, mcp.id, missingSecretKeys, preview?.granted, toast]);
 
   const expectedPreviewKey = harnessId ? `${mcp.id}:${harnessId}` : null;
   const targetReady = harnessesReady && !previewLoading && (!harnessId || previewReadyKey === expectedPreviewKey);
@@ -244,7 +231,6 @@ export function McpTargetPanel({
         />
       }
     >
-      {banner && <Notice tone={banner.tone} title={banner.title} text={banner.text} />}
       {harnesses.length === 0 ? (
         <Notice
           tone="warn"

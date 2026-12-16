@@ -69,27 +69,23 @@ export function errorText(err: unknown): string {
   const detailCode = typeof details?.code === "string" ? details.code : "";
   if (detailCode === "HARNESS_ASSET_READONLY") return t("hand.err.harnessReadonly", "Harness 原生资源为只读，请在来源引擎中编辑，无法直接修改或发布。");
   if (detailCode === "UPSTREAM_CHANGED") return t("hand.err.upstreamChanged", "上游已在预览后更新，请重新打开对比后再确认。");
-  if (detailCode === "BINARY_CONFLICT") {
-    const name = typeof details?.name === "string" && details.name.trim() ? details.name.trim() : "";
-    return name
-      ? `Skill 没能更新，因为新版和本机目录里都有名为「${name}」的文件且格式不同。请先将本机的这个文件改名或移出 Skill 目录，再重新更新。`
-      : t("hand.err.binaryConflict", "Skill 没能更新，因为新版和本机目录里有同名文件且格式不同。请先将本机的冲突文件改名或移出 Skill 目录，再重新更新。");
-  }
   if (detailCode === "INVALID_MCP_CWD") return t("hand.err.invalidMcpCwd", "工作目录必须是绝对路径（例如 /path/to/dir 或 ~/path/to/dir）。");
   return formatVortexError(err, {
     MCP_ID_EXISTS: (e) => {
-      const id = typeof e?.details?.id === "string" && e.details.id.trim() ? e.details.id.trim() : "";
+      const id = typeof e?.details?.id === "string" ? e.details.id.trim() : "";
       return id
-        ? `MCP 没能保存，ID「${id}」已经被占用了。请换一个 ID，或回到列表编辑原有的这一项。`
-        : "MCP 没能保存，该 ID 已经被占用了。请换一个 ID，或回到列表编辑原有的这一项。";
+        ? t("hand.err.mcpIdExistsNamed", "MCP 没能保存，ID「{id}」已经被占用了。请换一个 ID，或回到列表编辑原有的这一项。", { id })
+        : t("hand.err.mcpIdExists", "MCP 没能保存，该 ID 已经被占用了。请换一个 ID，或回到列表编辑原有的这一项。");
     },
-    COMBINATION_CONFLICT: "组合没能保存，因为它在别处刚被修改过。请刷新并核对最新内容后再保存。",
-    UNRECOGNIZED_MCP_CREDENTIAL_KEY: "密钥名称未在当前 MCP 配置中声明，请核对名称拼写后再保存。",
+    COMBINATION_CONFLICT: () =>
+      t("hand.err.combinationConflict", "组合没能保存，因为它在别处刚被修改过。请刷新并核对最新内容后再保存。"),
+    UNRECOGNIZED_MCP_CREDENTIAL_KEY: () =>
+      t("hand.err.unrecognizedCredKey", "密钥名称未在当前 MCP 配置中声明，请核对名称拼写后再保存。"),
     SKILL_SYMLINK_ESCAPE: (e) => {
-      const name = typeof e?.details?.name === "string" && e.details.name.trim() ? e.details.name.trim() : "";
+      const name = typeof e?.details?.name === "string" ? e.details.name.trim() : "";
       return name
-        ? `Skill 导入失败，文件「${name}」链接到了 Skill 目录之外。请移除该快捷方式/软链接，或把真实文件放进目录后重试。`
-        : "Skill 导入失败，目录中存在指向外部的快捷方式/软链接。请移除该软链接，或把真实文件放进目录后重试。";
+        ? t("hand.err.skillSymlinkEscapeNamed", "Skill 导入失败，文件「{name}」链接到了 Skill 目录之外。请移除该快捷方式/软链接，或把真实文件放进目录后重试。", { name })
+        : t("hand.err.skillSymlinkEscape", "Skill 导入失败，目录中存在指向外部的快捷方式/软链接。请移除该软链接，或把真实文件放进目录后重试。");
     },
   });
 }

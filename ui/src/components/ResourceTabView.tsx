@@ -153,7 +153,6 @@ export function ResourceTabView({
   const [statusNote, setStatusNote] = useState("");
   const [detail, setDetail] = useState<LoadedResourceDetail | null>(null);
   const [detailError, setDetailError] = useState<string | null>(null);
-  const [actionError, setActionError] = useState<string | null>(null);
 
   const [createOpen, setCreateOpen] = useState(false);
   const [createExiting, setCreateExiting] = useState(false);
@@ -407,11 +406,16 @@ export function ResourceTabView({
     };
   }, [flipGhost]);
 
+  const detailRef = useRef<LoadedResourceDetail | null>(null);
+  detailRef.current = detail;
+
+  const existingSkillIds = useMemo(() => new Set(skills.map((item) => item.id)), [skills]);
+  const existingMcpIds = useMemo(() => new Set(mcp.map((item) => item.id)), [mcp]);
+
   const loadDetail = useCallback(async (id: string) => {
     if (!bridge) return;
     const seq = ++detailSeqRef.current;
     setDetailError(null);
-    setActionError(null);
     try {
       const findUsage = (collection: string) =>
         bridge
@@ -441,10 +445,19 @@ export function ResourceTabView({
       }
     } catch (err) {
       if (seq !== detailSeqRef.current || selectedIdRef.current !== id) return;
+      const errCode =
+        err && typeof err === "object" && "code" in err ? String((err as { code?: unknown }).code) : "";
+      const isSameLoadedItem =
+        Boolean(detailRef.current && detailRef.current.data.id === id) && errCode !== "NOT_FOUND";
+      const msg = errorText(err);
+      if (isSameLoadedItem) {
+        toast.push({ tone: "error", text: msg });
+        return;
+      }
       setDetail(null);
-      setDetailError(errorText(err));
+      setDetailError(msg);
     }
-  }, [bridge, kind]);
+  }, [bridge, kind, toast]);
 
   useEffect(() => {
     const idChanged = selectedId !== prevLoadedIdRef.current;
@@ -453,13 +466,11 @@ export function ResourceTabView({
       detailSeqRef.current += 1;
       setDetail(null);
       setDetailError(null);
-      setActionError(null);
       return;
     }
     if (idChanged) {
       setDetail(null);
       setDetailError(null);
-      setActionError(null);
     }
     void loadDetail(selectedId);
   }, [detailRefreshTick, loadDetail, selectedId]);
@@ -492,11 +503,12 @@ export function ResourceTabView({
         }
         await onReloadResources({ keepDetail: selectedId !== id });
         setStatusNote(t("hand.status.deleted", "已删除。"));
+        toast.push({ tone: "ok", text: t("hand.status.deleted", "已删除。") });
       } catch (err) {
-        setActionError(errorText(err));
+        toast.push({ tone: "error", text: errorText(err) });
       }
     },
-    [bridge, kind, onReloadResources, onSelectId, selectedId],
+    [bridge, kind, onReloadResources, onSelectId, selectedId, toast],
   );
 
   const requestDeleteWithDialog = useCallback(
@@ -705,6 +717,7 @@ export function ResourceTabView({
           <SkillFormPane
             key={`create-skill:${createToken}`}
             allTags={allTags}
+            existingIds={existingSkillIds}
             exiting={createExiting}
             onBack={tier === "mobile" ? requestCancelCreate : undefined}
             onCancel={requestCancelCreate}
@@ -719,6 +732,7 @@ export function ResourceTabView({
           <McpFormPane
             key={`create-mcp:${createToken}`}
             allTags={allTags}
+            existingIds={existingMcpIds}
             exiting={createExiting}
             onBack={tier === "mobile" ? requestCancelCreate : undefined}
             onCancel={requestCancelCreate}
@@ -763,7 +777,6 @@ export function ResourceTabView({
           mcp={mcp}
           combinations={combinations}
           allTags={allTags}
-          actionError={actionError}
           harnessRefreshTick={harnessRefreshTick}
           mcpSecretsResetTick={mcpSecretsResetTick}
           onBack={tier === "mobile" ? () => setMobileView("list") : undefined}

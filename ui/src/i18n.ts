@@ -437,6 +437,12 @@ const HAND_MESSAGES: MessageBundle = {
   "hand.err.upstreamChanged": { "zh-CN": "上游已在预览后更新，请重新打开对比后再确认。", en: "Upstream changed since preview; reopen the diff to confirm." },
   "hand.err.binaryConflict": { "zh-CN": "本地二进制文件与上游文本同名，请先手动处理冲突。", en: "A local binary file conflicts with an upstream text file of the same name." },
   "hand.err.invalidMcpCwd": { "zh-CN": "工作目录必须是绝对路径（例如 /path/to/dir 或 ~/path/to/dir）。", en: "Working directory must be an absolute path (for example /path/to/dir or ~/path/to/dir)." },
+  "hand.err.mcpIdExists": { "zh-CN": "MCP 没能保存，该 ID 已经被占用了。请换一个 ID，或回到列表编辑原有的这一项。", en: "MCP save failed because the ID is already in use. Choose another ID or edit the existing MCP." },
+  "hand.err.mcpIdExistsNamed": { "zh-CN": "MCP 没能保存，ID「{id}」已经被占用了。请换一个 ID，或回到列表编辑原有的这一项。", en: "MCP save failed because ID \"{id}\" is already in use. Choose another ID or edit the existing MCP." },
+  "hand.err.combinationConflict": { "zh-CN": "组合没能保存，因为它在别处刚被修改过。请刷新并核对最新内容后再保存。", en: "The combination changed elsewhere. Refresh and review the latest changes before saving." },
+  "hand.err.unrecognizedCredKey": { "zh-CN": "密钥名称未在当前 MCP 配置中声明，请核对名称拼写后再保存。", en: "The MCP configuration does not declare this credential key. Check the spelling before saving." },
+  "hand.err.skillSymlinkEscape": { "zh-CN": "Skill 导入失败，目录中存在指向外部的快捷方式/软链接。请移除该软链接，或把真实文件放进目录后重试。", en: "Skill import failed because a file links outside the Skill directory. Remove the link and retry." },
+  "hand.err.skillSymlinkEscapeNamed": { "zh-CN": "Skill 导入失败，文件「{name}」链接到了 Skill 目录之外。请移除该快捷方式/软链接，或把真实文件放进目录后重试。", en: "Skill import failed because \"{name}\" links outside the Skill directory. Remove the link and retry." },
   "hand.err.badSecretKey": { "zh-CN": "每行只填一个密钥键名（如 GITHUB_TOKEN），密钥值请在下方或详情页就地录入。", en: "Enter one key name per line (e.g. GITHUB_TOKEN). Enter secret values in the fields below." },
 
   "hand.consumer.identity": { "zh-CN": "身份", en: "Identity" },
@@ -532,6 +538,11 @@ const HAND_MESSAGES: MessageBundle = {
     "zh-CN": "已打开「{name}」原生桌面端主窗口（该桌面端暂不支持直接定位目录）。",
     en: "Opened “{name}” desktop main window (direct directory open unsupported).",
   },
+  "hand.val.dirRequired": { "zh-CN": "请选择或输入本地 Skill 目录。", en: "Choose or enter a local Skill directory." },
+  "hand.val.nameRequired": { "zh-CN": "请输入名称。", en: "Please enter a name." },
+  "hand.val.contentRequired": { "zh-CN": "请输入 SKILL.md 正文内容。", en: "Please enter SKILL.md content." },
+  "hand.val.commandRequired": { "zh-CN": "请输入可执行命令。", en: "Please enter an executable command." },
+  "hand.val.urlRequired": { "zh-CN": "请输入服务地址 URL。", en: "Please enter a service endpoint URL." },
 };
 
 i18n.register(HAND_MESSAGES);

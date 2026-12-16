@@ -126,6 +126,7 @@ function HandAppInner() {
   const [cliFocusTerminalId, setCliFocusTerminalId] = useState<string | null>(null);
 
   const resourceLoadSeqRef = useRef(0);
+  const hasLoadedResourcesRef = useRef(false);
   const pendingSelectedRef = useRef<{ selection: ResourceSelection; canSelect?: () => boolean } | null>(null);
   const selectedRef = useRef(selectedByKind);
   selectedRef.current = selectedByKind;
@@ -235,6 +236,7 @@ function HandAppInner() {
         if (nextMcp) setMcp(nextMcp);
         if (nextCombos) setCombinations(nextCombos);
         if (nextBuiltin) setBuiltinMcps(nextBuiltin);
+        if (nextSkills || nextMcp || nextCombos) hasLoadedResourcesRef.current = true;
         setCatalogErrors([
           ...(skillSettled.status === "fulfilled" ? skillSettled.value.errors : []),
           ...(mcpSettled.status === "fulfilled" ? mcpSettled.value.errors : []),
@@ -243,7 +245,11 @@ function HandAppInner() {
         if (loadFailures.length > 0) {
           const message = loadFailures.join("；");
           if (options.throwOnError) throw new Error(message);
-          setResourceError(message);
+          if (hasLoadedResourcesRef.current) {
+            toast.push({ tone: "error", text: message });
+          } else {
+            setResourceError(message);
+          }
         }
         setLastSync(new Date());
 
@@ -266,11 +272,16 @@ function HandAppInner() {
         if (options.keepDetail !== false) setDetailRefreshTick((n) => n + 1);
       } catch (err) {
         if (seq !== resourceLoadSeqRef.current) return;
-        setResourceError(errorText(err));
+        const message = errorText(err);
+        if (hasLoadedResourcesRef.current) {
+          toast.push({ tone: "error", text: message });
+        } else {
+          setResourceError(message);
+        }
         if (options.throwOnError) throw err;
       }
     },
-    [bridge],
+    [bridge, toast],
   );
 
   useEffect(() => {

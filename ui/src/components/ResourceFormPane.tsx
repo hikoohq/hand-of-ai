@@ -8,12 +8,15 @@ import {
   DirectoryPickerField,
   Field,
   LockedPreviewGrid,
-  Notice,
+  ResourceIdField,
   SaveBoundaryPill,
   Select,
   UserTagEditor,
+  focusFormField,
+  usePaperToast,
   useUiBridge,
   useUiLocale,
+  validateHikooIdInput,
 } from "@hikoo-core/ai-weaver-ui/react";
 import { shouldIgnoreFormEsc, type DraftPreview } from "../draft-motion.js";
 import {
@@ -48,6 +51,7 @@ export interface FormSavedMeta {
 export function SkillFormPane({
   existing,
   allTags,
+  existingIds,
   exiting = false,
   onBack,
   onCancel,
@@ -57,6 +61,7 @@ export function SkillFormPane({
 }: {
   existing?: SkillDetail;
   allTags: string[];
+  existingIds?: ReadonlySet<string>;
   exiting?: boolean;
   onBack?: () => void;
   onCancel: () => void;
@@ -66,6 +71,7 @@ export function SkillFormPane({
 }) {
   const locale = useUiLocale();
   const bridge = useUiBridge();
+  const toast = usePaperToast();
   const idPrefix = useId();
   const shellRef = useRef<HTMLDivElement | null>(null);
   const inspectSeqRef = useRef(0);
@@ -74,12 +80,14 @@ export function SkillFormPane({
   const [dirPath, setDirPath] = useState("");
   const [name, setName] = useState(existing?.name ?? "");
   const [targetId, setTargetId] = useState(existing?.targetId ?? "");
+  const targetIdRef = useRef(targetId);
+  targetIdRef.current = targetId;
   const [userTags, setUserTags] = useState<string[]>([]);
   const [content, setContent] = useState(existing?.content ?? "");
   const [inspectNote, setInspectNote] = useState("");
-  const [inspectBanner, setInspectBanner] = useState<{ tone: "ok" | "warn"; title?: string; text: string } | null>(null);
+  const [inspectTick, setInspectTick] = useState(0);
+  const [submitAttempted, setSubmitAttempted] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
 
   const sourceOptions = useMemo(
     () => [
@@ -98,8 +106,8 @@ export function SkillFormPane({
     setUserTags([]);
     setContent(existing?.content ?? "");
     setInspectNote("");
-    setInspectBanner(null);
-    setError(null);
+    setInspectTick(0);
+    setSubmitAttempted(false);
     setBusy(false);
   }, [existing]);
 
@@ -131,7 +139,6 @@ export function SkillFormPane({
     const trimmed = targetPath.trim();
     if (!trimmed || !bridge) return;
     const seq = ++inspectSeqRef.current;
-    setError(null);
     try {
       const info = await bridge.invoke<{
         name: string;
@@ -149,8 +156,11 @@ export function SkillFormPane({
       });
       setInspectNote(note);
       setName((prev) => (prev.trim() ? prev : info.name));
-      setTargetId((prev) => (prev.trim() ? prev : info.targetId));
-      setInspectBanner(
+      if (!targetIdRef.current.trim()) {
+        setTargetId(info.targetId);
+        setInspectTick((n) => n + 1);
+      }
+      toast.push(
         info.warnings?.length
           ? { tone: "warn", title: t("hand.form.inspectWarn", "预检通过（含提示）"), text: info.warnings.join("；") }
           : { tone: "ok", text: note },
@@ -158,18 +168,58 @@ export function SkillFormPane({
     } catch (err) {
       if (seq !== inspectSeqRef.current) return;
       setInspectNote("");
-      setInspectBanner(null);
-      setError(errorText(err));
+      toast.push({ tone: "error", text: errorText(err) });
     }
   };
 
+  const skillDirError =
+    submitAttempted && !existing && sourceMode === "directory" && !dirPath.trim()
+      ? t("hand.val.dirRequired", "请选择或输入本地 Skill 目录。")
+      : undefined;
+  const skillNameError =
+    submitAttempted && (Boolean(existing) || sourceMode === "content") && !name.trim()
+      ? t("hand.val.nameRequired", "请输入名称。")
+      : undefined;
+  const skillContentError =
+    submitAttempted && (Boolean(existing) || sourceMode === "content") && !content.trim()
+      ? t("hand.val.contentRequired", "请输入 SKILL.md 正文内容。")
+      : undefined;
+
   const handleSubmit = async () => {
     if (!bridge || busy) return;
+    setSubmitAttempted(true);
+    const trimmedName = name.trim();
+    const trimmedDir = dirPath.trim();
+    const idCheck = validateHikooIdInput(targetId, {
+      required: false,
+      existingIds: existing ? undefined : existingIds,
+    });
+    if (!existing && sourceMode === "directory" && !trimmedDir) {
+      const msg = t("hand.val.dirRequired", "请选择或输入本地 Skill 目录。");
+      toast.push({ tone: "error", text: msg });
+      focusFormField(`${idPrefix}-path`);
+      return;
+    }
+    if ((existing || sourceMode === "content") && !trimmedName) {
+      const msg = t("hand.val.nameRequired", "请输入名称。");
+      toast.push({ tone: "error", text: msg });
+      focusFormField(`${idPrefix}-name`);
+      return;
+    }
+    if (!idCheck.valid) {
+      toast.push({ tone: "error", text: idCheck.message });
+      focusFormField(`${idPrefix}-target`);
+      return;
+    }
+    if ((existing || sourceMode === "content") && !content.trim()) {
+      const msg = t("hand.val.contentRequired", "请输入 SKILL.md 正文内容。");
+      toast.push({ tone: "error", text: msg });
+      focusFormField(`${idPrefix}-content`);
+      return;
+    }
     setBusy(true);
-    setError(null);
     const sourceRect = shellRef.current?.getBoundingClientRect() ?? null;
     try {
-      const trimmedName = name.trim();
       const trimmedTarget = targetId.trim();
       if (existing) {
         const rec = await bridge.invoke<{ id: string }>("ui.skills.update", {
@@ -213,7 +263,7 @@ export function SkillFormPane({
         sourceRect,
       });
     } catch (err) {
-      setError(errorText(err));
+      toast.push({ tone: "error", text: errorText(err) });
     } finally {
       setBusy(false);
     }
@@ -256,6 +306,7 @@ export function SkillFormPane({
       <form
         className="spc-panel hand-detail-cards hand-inline-form"
         id="inline-skill-form"
+        noValidate
         onSubmit={(event) => {
           event.preventDefault();
           void handleSubmit();
@@ -307,6 +358,8 @@ export function SkillFormPane({
                   }
                   htmlFor={`${idPrefix}-path`}
                   required
+                  error={skillDirError}
+                  reserveMessageSlot
                 >
                   <DirectoryPickerField
                     id={`${idPrefix}-path`}
@@ -319,6 +372,7 @@ export function SkillFormPane({
                     onChange={(next) => {
                       inspectSeqRef.current += 1;
                       setDirPath(next);
+                      setInspectNote("");
                     }}
                     onPick={(chosen) => {
                       void runInspect(chosen);
@@ -330,9 +384,6 @@ export function SkillFormPane({
                     </Button>
                   </div>
                 </Field>
-                {inspectBanner && (
-                  <Notice tone={inspectBanner.tone} title={inspectBanner.title} text={inspectBanner.text} />
-                )}
               </div>
             )}
 
@@ -340,34 +391,38 @@ export function SkillFormPane({
               <Field
                 label={existing ? t("hand.form.displayName", "显示名称") : t("hand.form.displayNameAuto", "显示名称（目录导入可留空自动识别）")}
                 htmlFor={`${idPrefix}-name`}
+                required={Boolean(existing) || sourceMode === "content"}
+                error={skillNameError}
+                reserveMessageSlot
               >
                 <input
                   id={`${idPrefix}-name`}
                   className="sp-input"
                   name="name"
                   value={name}
+                  aria-invalid={Boolean(skillNameError) || undefined}
                   placeholder="code-review"
                   onChange={(e) => setName(e.target.value)}
                 />
               </Field>
-              <Field
+              <ResourceIdField
+                id={`${idPrefix}-target`}
+                name="targetId"
                 label={
                   <>
                     {t("hand.form.targetIdOpt", "工具标识（可选）")}
                     <AiContextIndicator tooltip={t("hand.aiTip.skillTargetId", "该标识作为 Skill 名称与调用入口提供给 AI")} />
                   </>
                 }
-                htmlFor={`${idPrefix}-target`}
-              >
-                <input
-                  id={`${idPrefix}-target`}
-                  className="sp-input sp-input--mono"
-                  name="targetId"
-                  value={targetId}
-                  placeholder={t("hand.form.targetIdHint", "留空按名称自动生成")}
-                  onChange={(e) => setTargetId(e.target.value)}
-                />
-              </Field>
+                value={targetId}
+                onChange={setTargetId}
+                sourceName={existing ? undefined : name}
+                fallbackPrefix="skill"
+                existingIds={existing ? undefined : existingIds}
+                required={false}
+                resetKey={`${existing?.id ?? "new"}:${inspectTick}`}
+                placeholder={t("hand.form.targetIdHint", "留空按名称自动生成")}
+              />
             </div>
 
             {!existing && (
@@ -391,6 +446,8 @@ export function SkillFormPane({
                 }
                 htmlFor={`${idPrefix}-content`}
                 required
+                error={skillContentError}
+                reserveMessageSlot
               >
                 <textarea
                   id={`${idPrefix}-content`}
@@ -398,6 +455,7 @@ export function SkillFormPane({
                   name="content"
                   rows={12}
                   value={content}
+                  aria-invalid={Boolean(skillContentError) || undefined}
                   placeholder={"---\nname: my-skill\ndescription: Short summary\n---\n# Guide"}
                   onChange={(event) => setContent(event.target.value)}
                 />
@@ -405,12 +463,6 @@ export function SkillFormPane({
             )}
           </div>
         </ConfigSectionCard>
-
-        {error && (
-          <div role="alert">
-            <Notice tone="error" text={error} />
-          </div>
-        )}
       </form>
     </div>
   );
@@ -419,6 +471,7 @@ export function SkillFormPane({
 export function McpFormPane({
   existing,
   allTags,
+  existingIds,
   exiting = false,
   onBack,
   onCancel,
@@ -428,6 +481,7 @@ export function McpFormPane({
 }: {
   existing?: McpDetail;
   allTags: string[];
+  existingIds?: ReadonlySet<string>;
   exiting?: boolean;
   onBack?: () => void;
   onCancel: () => void;
@@ -437,6 +491,7 @@ export function McpFormPane({
 }) {
   const locale = useUiLocale();
   const bridge = useUiBridge();
+  const toast = usePaperToast();
   const idPrefix = useId();
   const shellRef = useRef<HTMLDivElement | null>(null);
   const secretDraftsRef = useRef<Record<string, string>>({});
@@ -457,8 +512,8 @@ export function McpFormPane({
   const [headersText, setHeadersText] = useState(initHeaders);
   const [secretDrafts, setSecretDrafts] = useState<Record<string, string>>({});
   const [showDraftPlain, setShowDraftPlain] = useState<Record<string, boolean>>({});
+  const [submitAttempted, setSubmitAttempted] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
 
   const transportOptions = useMemo(
     () => [
@@ -487,7 +542,7 @@ export function McpFormPane({
     setUrl(existing?.url ?? "");
     setHeadersText((existing?.headers ?? []).filter((r) => r.secret !== false).map((r) => r.key).join("\n"));
     clearSecrets();
-    setError(null);
+    setSubmitAttempted(false);
     setBusy(false);
   }, [clearSecrets, existing]);
 
@@ -568,13 +623,65 @@ export function McpFormPane({
     setSecretDrafts(next);
   };
 
+  const mcpNameError = submitAttempted && !name.trim() ? t("hand.val.nameRequired", "请输入名称。") : undefined;
+  const mcpCommandError =
+    submitAttempted && transport === "stdio" && !command.trim()
+      ? t("hand.val.commandRequired", "请输入可执行命令。")
+      : undefined;
+  const mcpUrlError =
+    submitAttempted && transport !== "stdio" && !url.trim()
+      ? t("hand.val.urlRequired", "请输入服务地址 URL。")
+      : undefined;
+  const mcpCredKeyError = useMemo(() => {
+    const raw = transport === "stdio" ? envText : headersText;
+    if (!raw.trim()) return undefined;
+    try {
+      credentialKeys(raw);
+      return undefined;
+    } catch (err) {
+      return errorText(err);
+    }
+  }, [envText, headersText, transport]);
+
   const handleSubmit = async () => {
     if (!bridge || busy) return;
+    setSubmitAttempted(true);
+    const trimmedName = name.trim();
+    if (!trimmedName) {
+      const msg = t("hand.val.nameRequired", "请输入名称。");
+      toast.push({ tone: "error", text: msg });
+      focusFormField(`${idPrefix}-name`);
+      return;
+    }
+    const idCheck = validateHikooIdInput(targetId, {
+      required: false,
+      existingIds: existing ? undefined : existingIds,
+    });
+    if (!idCheck.valid) {
+      toast.push({ tone: "error", text: idCheck.message });
+      focusFormField(`${idPrefix}-target`);
+      return;
+    }
+    if (transport === "stdio" && !command.trim()) {
+      const msg = t("hand.val.commandRequired", "请输入可执行命令。");
+      toast.push({ tone: "error", text: msg });
+      focusFormField(`${idPrefix}-cmd`);
+      return;
+    }
+    if (transport !== "stdio" && !url.trim()) {
+      const msg = t("hand.val.urlRequired", "请输入服务地址 URL。");
+      toast.push({ tone: "error", text: msg });
+      focusFormField(`${idPrefix}-url`);
+      return;
+    }
+    if (mcpCredKeyError) {
+      toast.push({ tone: "error", text: mcpCredKeyError });
+      focusFormField(transport === "stdio" ? `${idPrefix}-env` : `${idPrefix}-headers`);
+      return;
+    }
     setBusy(true);
-    setError(null);
     const sourceRect = shellRef.current?.getBoundingClientRect() ?? null;
     try {
-      const trimmedName = name.trim();
       const trimmedTarget = targetId.trim();
       const payload: Record<string, unknown> = {
         ...(existing ? { id: existing.id } : {}),
@@ -614,7 +721,7 @@ export function McpFormPane({
       });
     } catch (err) {
       clearSecrets();
-      setError(errorText(err));
+      toast.push({ tone: "error", text: errorText(err) });
     } finally {
       setBusy(false);
     }
@@ -658,6 +765,7 @@ export function McpFormPane({
       <form
         className="spc-panel hand-detail-cards hand-inline-form"
         id="inline-mcp-form"
+        noValidate
         onSubmit={(event) => {
           event.preventDefault();
           void handleSubmit();
@@ -685,18 +793,26 @@ export function McpFormPane({
         >
           <div className="sp-form">
             <div className="hand-inline-mcp-head">
-              <Field label={t("hand.form.name", "名称")} htmlFor={`${idPrefix}-name`} required>
+              <Field
+                label={t("hand.form.name", "名称")}
+                htmlFor={`${idPrefix}-name`}
+                required
+                error={mcpNameError}
+                reserveMessageSlot
+              >
                 <input
                   id={`${idPrefix}-name`}
                   className="sp-input"
                   name="name"
                   value={name}
-                  required
+                  aria-invalid={Boolean(mcpNameError) || undefined}
                   placeholder="GitHub MCP"
                   onChange={(e) => setName(e.target.value)}
                 />
               </Field>
-              <Field
+              <ResourceIdField
+                id={`${idPrefix}-target`}
+                name="targetId"
                 label={
                   <>
                     {t("hand.form.targetIdOpt", "工具标识（可选）")}
@@ -708,17 +824,15 @@ export function McpFormPane({
                     />
                   </>
                 }
-                htmlFor={`${idPrefix}-target`}
-              >
-                <input
-                  id={`${idPrefix}-target`}
-                  className="sp-input sp-input--mono"
-                  name="targetId"
-                  value={targetId}
-                  placeholder={t("hand.form.targetIdHint", "留空按名称自动生成")}
-                  onChange={(e) => setTargetId(e.target.value)}
-                />
-              </Field>
+                value={targetId}
+                onChange={setTargetId}
+                sourceName={existing ? undefined : name}
+                fallbackPrefix="mcp"
+                existingIds={existing ? undefined : existingIds}
+                required={false}
+                resetKey={existing?.id ?? "new"}
+                placeholder={t("hand.form.targetIdHint", "留空按名称自动生成")}
+              />
               <Field label={t("hand.form.transport", "传输方式")} htmlFor={`${idPrefix}-transport`}>
                 <Select
                   id={`${idPrefix}-transport`}
@@ -744,12 +858,19 @@ export function McpFormPane({
             {transport === "stdio" ? (
               <div className="sp-form">
                 <div className="sp-form-row">
-                  <Field label={t("hand.form.command", "可执行命令")} htmlFor={`${idPrefix}-cmd`} required>
+                  <Field
+                    label={t("hand.form.command", "可执行命令")}
+                    htmlFor={`${idPrefix}-cmd`}
+                    required
+                    error={mcpCommandError}
+                    reserveMessageSlot
+                  >
                     <input
                       id={`${idPrefix}-cmd`}
                       className="sp-input sp-input--mono"
                       name="command"
                       value={command}
+                      aria-invalid={Boolean(mcpCommandError) || undefined}
                       placeholder="npx / /usr/local/bin/mcp-server"
                       onChange={(e) => setCommand(e.target.value)}
                     />
@@ -773,13 +894,19 @@ export function McpFormPane({
                       onChange={(e) => setArgsText(e.target.value)}
                     />
                   </Field>
-                  <Field label={t("hand.form.envKeys", "Vault 环境变量键名（每行一个）")} htmlFor={`${idPrefix}-env`}>
+                  <Field
+                    label={t("hand.form.envKeys", "Vault 环境变量键名（每行一个）")}
+                    htmlFor={`${idPrefix}-env`}
+                    error={mcpCredKeyError}
+                    reserveMessageSlot
+                  >
                     <textarea
                       id={`${idPrefix}-env`}
                       className="sp-textarea sp-input--mono hand-textarea-compact"
                       name="env"
                       rows={3}
                       value={envText}
+                      aria-invalid={Boolean(mcpCredKeyError) || undefined}
                       placeholder="GITHUB_TOKEN"
                       onChange={(e) => setEnvText(e.target.value)}
                     />
@@ -788,23 +915,36 @@ export function McpFormPane({
               </div>
             ) : (
               <div className="sp-form">
-                <Field label={t("hand.form.url", "服务地址 URL")} htmlFor={`${idPrefix}-url`} required>
+                <Field
+                  label={t("hand.form.url", "服务地址 URL")}
+                  htmlFor={`${idPrefix}-url`}
+                  required
+                  error={mcpUrlError}
+                  reserveMessageSlot
+                >
                   <input
                     id={`${idPrefix}-url`}
                     className="sp-input sp-input--mono"
                     name="url"
                     value={url}
+                    aria-invalid={Boolean(mcpUrlError) || undefined}
                     placeholder="https://example.com/mcp"
                     onChange={(e) => setUrl(e.target.value)}
                   />
                 </Field>
-                <Field label={t("hand.form.headerKeys", "需要 Vault 注入的请求头键名（每行一个）")} htmlFor={`${idPrefix}-headers`}>
+                <Field
+                  label={t("hand.form.headerKeys", "需要 Vault 注入的请求头键名（每行一个）")}
+                  htmlFor={`${idPrefix}-headers`}
+                  error={mcpCredKeyError}
+                  reserveMessageSlot
+                >
                   <textarea
                     id={`${idPrefix}-headers`}
                     className="sp-textarea sp-input--mono"
                     name="headers"
                     rows={3}
                     value={headersText}
+                    aria-invalid={Boolean(mcpCredKeyError) || undefined}
                     placeholder="Authorization"
                     onChange={(e) => setHeadersText(e.target.value)}
                   />
@@ -851,12 +991,6 @@ export function McpFormPane({
             )}
           </div>
         </ConfigSectionCard>
-
-        {error && (
-          <div role="alert">
-            <Notice tone="error" text={error} />
-          </div>
-        )}
 
         {!existing && (
           <LockedPreviewGrid
@@ -905,6 +1039,7 @@ export function CombinationFormPane({
 }) {
   const locale = useUiLocale();
   const bridge = useUiBridge();
+  const toast = usePaperToast();
   const idPrefix = useId();
   const shellRef = useRef<HTMLDivElement | null>(null);
 
@@ -918,8 +1053,8 @@ export function CombinationFormPane({
   const [userTags, setUserTags] = useState<string[]>([]);
   const [filterText, setFilterText] = useState("");
   const [chosen, setChosen] = useState<string[]>(initialChosen);
+  const [submitAttempted, setSubmitAttempted] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     setName(existing?.name ?? "");
@@ -927,7 +1062,7 @@ export function CombinationFormPane({
     setUserTags([]);
     setFilterText("");
     setChosen((existing?.items ?? []).map((r) => `${r.collection}|${r.id}`));
-    setError(null);
+    setSubmitAttempted(false);
     setBusy(false);
   }, [existing]);
 
@@ -974,10 +1109,23 @@ export function CombinationFormPane({
     setChosen((prev) => (checked ? (prev.includes(key) ? prev : [...prev, key]) : prev.filter((k) => k !== key)));
   };
 
+  const comboNameError = submitAttempted && !name.trim() ? t("hand.val.nameRequired", "请输入名称。") : undefined;
+
   const handleSubmit = async () => {
     if (!bridge || busy) return;
+    setSubmitAttempted(true);
+    const trimmedName = name.trim();
+    if (!trimmedName) {
+      const msg = t("hand.val.nameRequired", "请输入名称。");
+      toast.push({ tone: "error", text: msg });
+      focusFormField(`${idPrefix}-name`);
+      return;
+    }
+    if (chosen.length === 0) {
+      toast.push({ tone: "error", text: t("hand.form.comboNeedOne", "请至少选择一项 Skill 或 MCP。") });
+      return;
+    }
     setBusy(true);
-    setError(null);
     const sourceRect = shellRef.current?.getBoundingClientRect() ?? null;
     try {
       const existingVersions = new Map(
@@ -990,8 +1138,6 @@ export function CombinationFormPane({
         const version = existingVersions.get(raw);
         return version ? { collection, id, version } : { collection, id };
       });
-      if (items.length === 0) throw new Error(t("hand.form.comboNeedOne", "请至少选择一项 Skill 或 MCP。"));
-      const trimmedName = name.trim();
       const trimmedDesc = description.trim();
       const rec = await bridge.invoke<{ id: string }>("ui.combinations.save", {
         ...(existing ? { id: existing.id, expectedRevision: existing.revision } : {}),
@@ -1008,7 +1154,7 @@ export function CombinationFormPane({
         sourceRect,
       });
     } catch (err) {
-      setError(errorText(err));
+      toast.push({ tone: "error", text: errorText(err) });
     } finally {
       setBusy(false);
     }
@@ -1057,6 +1203,7 @@ export function CombinationFormPane({
       <form
         className="spc-panel hand-detail-cards hand-inline-form"
         id="inline-combo-form"
+        noValidate
         onSubmit={(event) => {
           event.preventDefault();
           void handleSubmit();
@@ -1087,13 +1234,19 @@ export function CombinationFormPane({
         >
           <div className="sp-form">
             <div className="sp-form-row">
-              <Field label={t("hand.form.comboName", "组合名称")} htmlFor={`${idPrefix}-name`} required>
+              <Field
+                label={t("hand.form.comboName", "组合名称")}
+                htmlFor={`${idPrefix}-name`}
+                required
+                error={comboNameError}
+                reserveMessageSlot
+              >
                 <input
                   id={`${idPrefix}-name`}
                   className="sp-input"
                   name="name"
                   value={name}
-                  required
+                  aria-invalid={Boolean(comboNameError) || undefined}
                   placeholder="Frontend Toolkit"
                   onChange={(event) => setName(event.target.value)}
                 />
@@ -1208,12 +1361,6 @@ export function CombinationFormPane({
             </div>
           </div>
         </ConfigSectionCard>
-
-        {error && (
-          <div role="alert">
-            <Notice tone="error" text={error} />
-          </div>
-        )}
       </form>
     </div>
   );

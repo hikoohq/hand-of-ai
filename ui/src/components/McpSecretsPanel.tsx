@@ -7,9 +7,9 @@ import {
   Notice,
   SaveBoundaryPill,
   StatusBadge,
+  usePaperToast,
   useUiBridge,
   useUiLocale,
-  type NoticeTone,
 } from "@hikoo-core/ai-weaver-ui/react";
 import {
   errorText,
@@ -30,12 +30,6 @@ function headerHint(row?: ScopedBindingRow) {
     case "x-api-key":
       return t("hand.secrets.apiKeyHint", "X-API-Key 会原样发送，请输入服务提供的原始密钥。");
   }
-}
-
-interface StatusBanner {
-  tone: NoticeTone;
-  title?: string;
-  text: string;
 }
 
 export interface McpSecretsPanelProps {
@@ -63,6 +57,7 @@ export function McpSecretsPanel({
 }: McpSecretsPanelProps) {
   useUiLocale();
   const bridge = useUiBridge();
+  const toast = usePaperToast();
 
   const [revealed, setRevealed] = useState<Record<string, string>>({});
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
@@ -71,7 +66,6 @@ export function McpSecretsPanel({
   const [editShowPlain, setEditShowPlain] = useState(false);
   const [confirmClearKey, setConfirmClearKey] = useState<string | null>(null);
   const [busyKey, setBusyKey] = useState<string | null>(null);
-  const [secretBanner, setSecretBanner] = useState<StatusBanner | null>(null);
 
   const revealEpochRef = useRef(0);
   const activeRef = useRef(active);
@@ -105,7 +99,6 @@ export function McpSecretsPanel({
     setEditShowPlain(false);
     setConfirmClearKey(null);
     setBusyKey(null);
-    setSecretBanner(null);
   }, [mcp.id]);
 
   useEffect(() => {
@@ -147,19 +140,18 @@ export function McpSecretsPanel({
     const epoch = revealEpochRef.current;
     const reqMcpId = mcp.id;
     setBusyKey(`read:${key}`);
-    setSecretBanner(null);
     try {
       const res = await bridge.invoke<McpSecretReadResult>("ui.mcp.secrets.read", { id: reqMcpId, key });
       if (epoch !== revealEpochRef.current || !activeRef.current || mcpIdRef.current !== reqMcpId) return;
       if (!res.configured || res.value === null) {
-        setSecretBanner({ tone: "warn", text: t("hand.secrets.notStored", "「{key}」尚未在 Vault 中录入密钥。", { key }) });
+        toast.push({ tone: "warn", text: t("hand.secrets.notStored", "「{key}」尚未在 Vault 中录入密钥。", { key }) });
         await onRefreshMcp(reqMcpId);
         return;
       }
       setRevealed((prev) => ({ ...prev, [key]: res.value! }));
     } catch (err) {
       if (epoch !== revealEpochRef.current || !activeRef.current || mcpIdRef.current !== reqMcpId) return;
-      setSecretBanner({ tone: "error", text: errorText(err) });
+      toast.push({ tone: "error", text: errorText(err) });
     } finally {
       if (epoch === revealEpochRef.current) setBusyKey(null);
     }
@@ -171,21 +163,20 @@ export function McpSecretsPanel({
       setCopiedKey(key);
       window.setTimeout(() => setCopiedKey((cur) => (cur === key ? null : cur)), 1800);
     } catch {
-      setSecretBanner({ tone: "warn", text: t("hand.secrets.copyFail", "未能写入剪贴板，请直接框选复制明文。") });
+      toast.push({ tone: "warn", text: t("hand.secrets.copyFail", "未能写入剪贴板，请直接框选复制明文。") });
     }
   };
 
   const handleSaveSecret = async (key: string) => {
     if (!bridge || busyKey || readOnly) return;
     if (!editDraft.trim()) {
-      setSecretBanner({ tone: "error", text: t("hand.secrets.emptyErr", "请输入「{key}」的非空密钥值。", { key }) });
+      toast.push({ tone: "error", text: t("hand.secrets.emptyErr", "请输入「{key}」的非空密钥值。", { key }) });
       return;
     }
     const reqMcpId = mcp.id;
     revealEpochRef.current += 1;
     const epoch = revealEpochRef.current;
     setBusyKey(`save:${key}`);
-    setSecretBanner(null);
     try {
       await bridge.invoke("ui.mcp.secrets.set", { id: reqMcpId, key, value: editDraft });
       if (epoch !== revealEpochRef.current || mcpIdRef.current !== reqMcpId) return;
@@ -200,10 +191,10 @@ export function McpSecretsPanel({
       if (copiedKey === key) setCopiedKey(null);
       await onRefreshMcp(reqMcpId);
       if (epoch !== revealEpochRef.current || mcpIdRef.current !== reqMcpId) return;
-      setSecretBanner({ tone: "ok", text: t("hand.secrets.saved", "「{key}」已加密存入本机 Vault。", { key }) });
+      toast.push({ tone: "ok", text: t("hand.secrets.saved", "「{key}」已加密存入本机 Vault。", { key }) });
     } catch (err) {
       if (epoch !== revealEpochRef.current || mcpIdRef.current !== reqMcpId) return;
-      setSecretBanner({ tone: "error", text: errorText(err) });
+      toast.push({ tone: "error", text: errorText(err) });
     } finally {
       if (epoch === revealEpochRef.current) setBusyKey(null);
     }
@@ -215,7 +206,6 @@ export function McpSecretsPanel({
     revealEpochRef.current += 1;
     const epoch = revealEpochRef.current;
     setBusyKey(`del:${key}`);
-    setSecretBanner(null);
     try {
       await bridge.invoke("ui.mcp.secrets.delete", { id: reqMcpId, key });
       if (epoch !== revealEpochRef.current || mcpIdRef.current !== reqMcpId) return;
@@ -228,10 +218,10 @@ export function McpSecretsPanel({
       if (copiedKey === key) setCopiedKey(null);
       await onRefreshMcp(reqMcpId);
       if (epoch !== revealEpochRef.current || mcpIdRef.current !== reqMcpId) return;
-      setSecretBanner({ tone: "ok", text: t("hand.secrets.deleted", "已从本机 Vault 清除「{key}」。", { key }) });
+      toast.push({ tone: "ok", text: t("hand.secrets.deleted", "已从本机 Vault 清除「{key}」。", { key }) });
     } catch (err) {
       if (epoch !== revealEpochRef.current || mcpIdRef.current !== reqMcpId) return;
-      setSecretBanner({ tone: "error", text: errorText(err) });
+      toast.push({ tone: "error", text: errorText(err) });
     } finally {
       if (epoch === revealEpochRef.current) setBusyKey(null);
     }
@@ -243,7 +233,6 @@ export function McpSecretsPanel({
     setEditingKey(key);
     setEditDraft("");
     setEditShowPlain(false);
-    setSecretBanner(null);
   };
 
   return (
@@ -276,7 +265,6 @@ export function McpSecretsPanel({
             )}
           />
         )}
-        {secretBanner && <Notice tone={secretBanner.tone} title={secretBanner.title} text={secretBanner.text} />}
         {allBindings.length === 0 ? (
           <p className="sp-meta" style={{ margin: 0 }}>
             {t("hand.secrets.emptyInline", "未声明环境变量或请求头凭据；可在「连接配置」页签中添加键名。")}
@@ -471,7 +459,6 @@ export function McpSecretsPanel({
               </div>
             </Field>
             {editingHint && <p id="hand-mcp-header-hint" className="sp-meta">{editingHint}</p>}
-            {secretBanner?.tone === "error" && <Notice tone="error" text={secretBanner.text} />}
           </form>
         )}
       </LightDialog>

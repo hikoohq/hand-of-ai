@@ -12,14 +12,17 @@ import {
   MarketCategoryList,
   Notice,
   PropList,
+  ResourceIdField,
   SaveBoundaryPill,
   Select,
   StatusBadge,
   UserTagEditor,
+  focusFormField,
   usePaperToast,
   useSectionCardState,
   useUiBridge,
   useUiLocale,
+  validateHikooIdInput,
 } from "@hikoo-core/ai-weaver-ui/react";
 import {
   badgeClassForKind,
@@ -246,7 +249,6 @@ export interface ResourceDetailProps {
   mcp: CatalogItem[];
   combinations: CombinationRecord[];
   allTags: string[];
-  actionError: string | null;
   harnessRefreshTick: number;
   mcpSecretsResetTick?: number;
   onBack?: () => void;
@@ -269,7 +271,7 @@ type ComboSubTab = "basic" | "tagsRefs";
 
 function SkillDetailView(props: ResourceDetailProps & { data: SkillDetail; usage: ConsumerUsage }) {
   const {
-    data, usage, justCreated, skills, combinations, allTags, actionError,
+    data, usage, justCreated, skills, combinations, allTags,
     onBack, onDirtyChange, onSaved, onJump, onSaveUserTags, onOpenPublish, onDeleteSkill,
   } = props;
   useUiLocale();
@@ -278,7 +280,6 @@ function SkillDetailView(props: ResourceDetailProps & { data: SkillDetail; usage
   const idPrefix = useId();
   const [subTab, setSubTab] = useState<SkillSubTab>("basic");
   const [saving, setSaving] = useState(false);
-  const [saveError, setSaveError] = useState<string | null>(null);
   const [copiedTargetId, setCopiedTargetId] = useState(false);
   const copiedTimerRef = useRef<number | null>(null);
   const readOnly = Boolean(data.harnessSource);
@@ -291,7 +292,6 @@ function SkillDetailView(props: ResourceDetailProps & { data: SkillDetail; usage
   const dirty = !readOnly && card.dirty;
 
   useEffect(() => {
-    setSaveError(null);
     setCopiedTargetId(false);
     if (copiedTimerRef.current !== null) {
       window.clearTimeout(copiedTimerRef.current);
@@ -355,11 +355,28 @@ function SkillDetailView(props: ResourceDetailProps & { data: SkillDetail; usage
   const handleSaveSkill = async () => {
     if (!bridge || saving || readOnly) return;
     const snap = card.draft;
+    const trimmedName = snap.name.trim();
+    if (!trimmedName) {
+      const msg = t("hand.val.nameRequired", "请输入名称。");
+      toast.push({ tone: "error", text: msg });
+      focusFormField(`${idPrefix}-name`);
+      return;
+    }
+    const idCheck = validateHikooIdInput(snap.targetId, { required: false });
+    if (!idCheck.valid) {
+      toast.push({ tone: "error", text: idCheck.message });
+      focusFormField(`${idPrefix}-target`);
+      return;
+    }
+    if (!snap.content.trim()) {
+      const msg = t("hand.val.contentRequired", "请输入 SKILL.md 正文内容。");
+      toast.push({ tone: "error", text: msg });
+      focusFormField(`${idPrefix}-content`);
+      return;
+    }
     const entityId = data.id;
     setSaving(true);
-    setSaveError(null);
     try {
-      const trimmedName = snap.name.trim();
       const trimmedTarget = snap.targetId.trim();
       const rec = await bridge.invoke<{ id: string }>("ui.skills.update", {
         id: entityId,
@@ -375,7 +392,7 @@ function SkillDetailView(props: ResourceDetailProps & { data: SkillDetail; usage
         meta: trimmedTarget || rec.id,
       });
     } catch (err) {
-      setSaveError(errorText(err));
+      toast.push({ tone: "error", text: errorText(err) });
     } finally {
       setSaving(false);
     }
@@ -434,8 +451,6 @@ function SkillDetailView(props: ResourceDetailProps & { data: SkillDetail; usage
       />
 
       <div className={panelClass}>
-        {actionError && <Notice tone="error" text={actionError} />}
-        {saveError && <Notice tone="error" text={saveError} />}
         {data.warnings && data.warnings.length > 0 && (
           <Notice tone="warn" title={t("hand.detail.metaWarn", "元数据提示")} text={data.warnings.join("；")} />
         )}
@@ -497,7 +512,7 @@ function SkillDetailView(props: ResourceDetailProps & { data: SkillDetail; usage
                 <CardSaveBar
                   dirty={dirty}
                   saving={saving}
-                  canSave={Boolean(card.draft.name.trim())}
+                  canSave={!saving}
                   changeToken={card.changeToken}
                   onSave={handleSaveSkill}
                   onReset={card.reset}
@@ -506,37 +521,42 @@ function SkillDetailView(props: ResourceDetailProps & { data: SkillDetail; usage
             >
               <div className="sp-form">
                 <div className="sp-form-row">
-                  <Field label={t("hand.form.name", "名称")} htmlFor={`${idPrefix}-name`} required>
+                  <Field
+                    label={t("hand.form.name", "名称")}
+                    htmlFor={`${idPrefix}-name`}
+                    required
+                    error={!card.draft.name.trim() ? t("hand.val.nameRequired", "请输入名称。") : undefined}
+                    reserveMessageSlot
+                  >
                     <input
                       id={`${idPrefix}-name`}
                       className="sp-input"
                       value={card.draft.name}
+                      aria-invalid={!card.draft.name.trim() || undefined}
                       onChange={(e) => card.patchDraft({ name: e.target.value })}
                     />
                   </Field>
-                  <Field
-                    label={
-                      <>
-                        {t("hand.detail.propTargetId", "目标标识")}
-                        <AiContextIndicator tooltip={t("hand.aiTip.skillTargetId", "该标识作为 Skill 名称与调用入口提供给 AI")} />
-                      </>
-                    }
-                    htmlFor={`${idPrefix}-target`}
-                  >
-                    <div className="hand-inline-input-row">
-                      <input
-                        id={`${idPrefix}-target`}
-                        className="sp-input sp-input--mono"
-                        value={card.draft.targetId}
-                        onChange={(e) => card.patchDraft({ targetId: e.target.value })}
-                      />
-                      <CopyTargetIdButton
-                        value={card.draft.targetId.trim() || data.targetId}
-                        copied={copiedTargetId}
-                        onCopy={(val) => void handleCopyTargetId(val)}
-                      />
-                    </div>
-                  </Field>
+                  <div className="hand-target-id-row">
+                    <ResourceIdField
+                      id={`${idPrefix}-target`}
+                      name="targetId"
+                      label={
+                        <>
+                          {t("hand.detail.propTargetId", "目标标识")}
+                          <AiContextIndicator tooltip={t("hand.aiTip.skillTargetId", "该标识作为 Skill 名称与调用入口提供给 AI")} />
+                        </>
+                      }
+                      value={card.draft.targetId}
+                      onChange={(next) => card.patchDraft({ targetId: next })}
+                      required={false}
+                      resetKey={data.id}
+                    />
+                    <CopyTargetIdButton
+                      value={card.draft.targetId.trim() || data.targetId}
+                      copied={copiedTargetId}
+                      onCopy={(val) => void handleCopyTargetId(val)}
+                    />
+                  </div>
                 </div>
                 <Field
                   label={
@@ -547,12 +567,15 @@ function SkillDetailView(props: ResourceDetailProps & { data: SkillDetail; usage
                   }
                   htmlFor={`${idPrefix}-content`}
                   required
+                  error={!card.draft.content.trim() ? t("hand.val.contentRequired", "请输入 SKILL.md 正文内容。") : undefined}
+                  reserveMessageSlot
                 >
                   <textarea
                     id={`${idPrefix}-content`}
                     className="sp-textarea hand-textarea"
                     rows={14}
                     value={card.draft.content}
+                    aria-invalid={!card.draft.content.trim() || undefined}
                     onChange={(e) => card.patchDraft({ content: e.target.value })}
                   />
                 </Field>
@@ -624,17 +647,17 @@ interface McpDraftSlice {
 
 function McpDetailView(props: ResourceDetailProps & { data: McpDetail; usage: ConsumerUsage }) {
   const {
-    data, usage, active, justCreated, mcp, combinations, allTags, actionError,
+    data, usage, active, justCreated, mcp, combinations, allTags,
     harnessRefreshTick, mcpSecretsResetTick,
     onBack, onDirtyChange, onSaved, onJump, onJumpHarnessTab, onRefreshCurrentMcp, onSaveUserTags,
     onOpenPublish, onDeleteMcp,
   } = props;
   const locale = useUiLocale();
   const bridge = useUiBridge();
+  const toast = usePaperToast();
   const idPrefix = useId();
   const [subTab, setSubTab] = useState<McpSubTab>("conn");
   const [saving, setSaving] = useState(false);
-  const [saveError, setSaveError] = useState<string | null>(null);
   const readOnly = Boolean(data.harnessSource);
 
   const serverSlice = useMemo<McpDraftSlice>(
@@ -657,10 +680,6 @@ function McpDetailView(props: ResourceDetailProps & { data: McpDetail; usage: Co
   if (pristineRef.current.id !== data.id || !card.dirty) {
     pristineRef.current = { id: data.id, slice: serverSlice };
   }
-
-  useEffect(() => {
-    setSaveError(null);
-  }, [data.id]);
 
   useEffect(() => {
     onDirtyChange?.(dirty);
@@ -697,13 +716,36 @@ function McpDetailView(props: ResourceDetailProps & { data: McpDetail; usage: Co
   const handleSaveMcp = async () => {
     if (!bridge || saving || readOnly) return;
     const snap = card.draft;
+    const trimmedName = snap.name.trim();
+    if (!trimmedName) {
+      const msg = t("hand.val.nameRequired", "请输入名称。");
+      toast.push({ tone: "error", text: msg });
+      focusFormField(`${idPrefix}-name`);
+      return;
+    }
+    const idCheck = validateHikooIdInput(snap.targetId, { required: false });
+    if (!idCheck.valid) {
+      toast.push({ tone: "error", text: idCheck.message });
+      focusFormField(`${idPrefix}-target`);
+      return;
+    }
+    if (snap.transport === "stdio" && !snap.command.trim()) {
+      const msg = t("hand.val.commandRequired", "请输入可执行命令。");
+      toast.push({ tone: "error", text: msg });
+      focusFormField(`${idPrefix}-cmd`);
+      return;
+    }
+    if (snap.transport !== "stdio" && !snap.url.trim()) {
+      const msg = t("hand.val.urlRequired", "请输入服务地址 URL。");
+      toast.push({ tone: "error", text: msg });
+      focusFormField(`${idPrefix}-url`);
+      return;
+    }
     const pristine = pristineRef.current.slice;
     const entityId = data.id;
     const transportChanged = snap.transport !== pristine.transport;
     setSaving(true);
-    setSaveError(null);
     try {
-      const trimmedName = snap.name.trim();
       const trimmedTarget = snap.targetId.trim();
       const payload: Record<string, unknown> = {
         id: entityId,
@@ -752,7 +794,7 @@ function McpDetailView(props: ResourceDetailProps & { data: McpDetail; usage: Co
         meta: `${snap.transport.toUpperCase()} · ${trimmedTarget || rec.id}`,
       });
     } catch (err) {
-      setSaveError(errorText(err));
+      toast.push({ tone: "error", text: errorText(err) });
     } finally {
       setSaving(false);
     }
@@ -817,9 +859,6 @@ function McpDetailView(props: ResourceDetailProps & { data: McpDetail; usage: Co
       />
 
       <div className={panelClass}>
-        {actionError && <Notice tone="error" text={actionError} />}
-        {saveError && <Notice tone="error" text={saveError} />}
-
         <ConfigSubTabPanel id="conn" activeValue={subTab} idPrefix={`${idPrefix}-sub`}>
           {readOnly ? (
             <ConfigSectionCard
@@ -867,7 +906,7 @@ function McpDetailView(props: ResourceDetailProps & { data: McpDetail; usage: Co
                 <CardSaveBar
                   dirty={dirty}
                   saving={saving}
-                  canSave={Boolean(card.draft.name.trim())}
+                  canSave={!saving}
                   changeToken={card.changeToken}
                   onSave={handleSaveMcp}
                   onReset={card.reset}
@@ -876,15 +915,24 @@ function McpDetailView(props: ResourceDetailProps & { data: McpDetail; usage: Co
             >
               <div className="sp-form">
                 <div className="sp-form-row">
-                  <Field label={t("hand.form.name", "名称")} htmlFor={`${idPrefix}-name`} required>
+                  <Field
+                    label={t("hand.form.name", "名称")}
+                    htmlFor={`${idPrefix}-name`}
+                    required
+                    error={!card.draft.name.trim() ? t("hand.val.nameRequired", "请输入名称。") : undefined}
+                    reserveMessageSlot
+                  >
                     <input
                       id={`${idPrefix}-name`}
                       className="sp-input"
                       value={card.draft.name}
+                      aria-invalid={!card.draft.name.trim() || undefined}
                       onChange={(e) => card.patchDraft({ name: e.target.value })}
                     />
                   </Field>
-                  <Field
+                  <ResourceIdField
+                    id={`${idPrefix}-target`}
+                    name="targetId"
                     label={
                       <>
                         {t("hand.detail.propTargetId", "目标标识")}
@@ -896,15 +944,11 @@ function McpDetailView(props: ResourceDetailProps & { data: McpDetail; usage: Co
                         />
                       </>
                     }
-                    htmlFor={`${idPrefix}-target`}
-                  >
-                    <input
-                      id={`${idPrefix}-target`}
-                      className="sp-input sp-input--mono"
-                      value={card.draft.targetId}
-                      onChange={(e) => card.patchDraft({ targetId: e.target.value })}
-                    />
-                  </Field>
+                    value={card.draft.targetId}
+                    onChange={(next) => card.patchDraft({ targetId: next })}
+                    required={false}
+                    resetKey={data.id}
+                  />
                 </div>
                 <Field label={t("hand.detail.propTransport", "传输方式")} htmlFor={`${idPrefix}-transport`}>
                   <Select
@@ -918,11 +962,18 @@ function McpDetailView(props: ResourceDetailProps & { data: McpDetail; usage: Co
                 {card.draft.transport === "stdio" ? (
                   <>
                     <div className="sp-form-row">
-                      <Field label={t("hand.detail.propCommand", "执行入口")} htmlFor={`${idPrefix}-cmd`} required>
+                      <Field
+                        label={t("hand.detail.propCommand", "执行入口")}
+                        htmlFor={`${idPrefix}-cmd`}
+                        required
+                        error={!card.draft.command.trim() ? t("hand.val.commandRequired", "请输入可执行命令。") : undefined}
+                        reserveMessageSlot
+                      >
                         <input
                           id={`${idPrefix}-cmd`}
                           className="sp-input sp-input--mono"
                           value={card.draft.command}
+                          aria-invalid={!card.draft.command.trim() || undefined}
                           placeholder="npx"
                           onChange={(e) => card.patchDraft({ command: e.target.value })}
                         />
@@ -955,11 +1006,18 @@ function McpDetailView(props: ResourceDetailProps & { data: McpDetail; usage: Co
                   </>
                 ) : (
                   <>
-                    <Field label={t("hand.detail.propUrl", "服务地址")} htmlFor={`${idPrefix}-url`} required>
+                    <Field
+                      label={t("hand.detail.propUrl", "服务地址")}
+                      htmlFor={`${idPrefix}-url`}
+                      required
+                      error={!card.draft.url.trim() ? t("hand.val.urlRequired", "请输入服务地址 URL。") : undefined}
+                      reserveMessageSlot
+                    >
                       <input
                         id={`${idPrefix}-url`}
                         className="sp-input sp-input--mono"
                         value={card.draft.url}
+                        aria-invalid={!card.draft.url.trim() || undefined}
                         placeholder="https://example.com/mcp"
                         onChange={(e) => card.patchDraft({ url: e.target.value })}
                       />
@@ -1047,17 +1105,17 @@ interface ComboDraftSlice {
 
 function ComboDetailView(props: ResourceDetailProps & { data: CombinationRecord; usage: ConsumerUsage }) {
   const {
-    data, usage, justCreated, skills, mcp, combinations, allTags, actionError,
+    data, usage, justCreated, skills, mcp, combinations, allTags,
     onBack, onDirtyChange, onSaved, onJump, onSaveUserTags, onDeleteCombo,
     onLaunchCombo,
   } = props;
   useUiLocale();
   const bridge = useUiBridge();
+  const toast = usePaperToast();
   const idPrefix = useId();
   const [subTab, setSubTab] = useState<ComboSubTab>("basic");
   const [filterText, setFilterText] = useState("");
   const [saving, setSaving] = useState(false);
-  const [saveError, setSaveError] = useState<string | null>(null);
   const [expandedKeys, setExpandedKeys] = useState<ReadonlySet<string>>(() => new Set());
   const expandedKeysRef = useRef<ReadonlySet<string>>(expandedKeys);
   expandedKeysRef.current = expandedKeys;
@@ -1101,7 +1159,6 @@ function ComboDetailView(props: ResourceDetailProps & { data: CombinationRecord;
     itemSeqRef.current.clear();
     expandedKeysRef.current = new Set();
     previewCacheRef.current = {};
-    setSaveError(null);
     setFilterText("");
     setExpandedKeys(new Set());
     setPreviewCache({});
@@ -1257,10 +1314,16 @@ function ComboDetailView(props: ResourceDetailProps & { data: CombinationRecord;
   const handleSaveCombo = async () => {
     if (!bridge || saving) return;
     const snap = card.draft;
+    const trimmedName = snap.name.trim();
+    if (!trimmedName) {
+      const msg = t("hand.val.nameRequired", "请输入名称。");
+      toast.push({ tone: "error", text: msg });
+      focusFormField(`${idPrefix}-cname`);
+      return;
+    }
     const pristine = pristineRef.current;
     const entityId = data.id;
     setSaving(true);
-    setSaveError(null);
     try {
       const itemsChanged =
         snap.chosen.length !== pristine.slice.chosen.length ||
@@ -1278,7 +1341,6 @@ function ComboDetailView(props: ResourceDetailProps & { data: CombinationRecord;
           })()
         : data.items;
       if (items.length === 0) throw new Error(t("hand.form.comboNeedOne", "请至少选择一项 Skill 或 MCP。"));
-      const trimmedName = snap.name.trim();
       const trimmedDesc = snap.description.trim();
       const rec = await bridge.invoke<{ id: string }>("ui.combinations.save", {
         id: entityId,
@@ -1299,7 +1361,7 @@ function ComboDetailView(props: ResourceDetailProps & { data: CombinationRecord;
         meta: t("hand.card.toolsCount", "{count} 项工具", { count: items.length }),
       });
     } catch (err) {
-      setSaveError(errorText(err));
+      toast.push({ tone: "error", text: errorText(err) });
     } finally {
       setSaving(false);
     }
@@ -1359,9 +1421,6 @@ function ComboDetailView(props: ResourceDetailProps & { data: CombinationRecord;
       />
 
       <div className={panelClass}>
-        {actionError && <Notice tone="error" text={actionError} />}
-        {saveError && <Notice tone="error" text={saveError} />}
-
         <ConfigSubTabPanel id="basic" activeValue={subTab} idPrefix={`${idPrefix}-sub`}>
           <ConfigSectionCard
             title={t("hand.detail.comboOverview", "包含的工具条目")}
@@ -1372,7 +1431,7 @@ function ComboDetailView(props: ResourceDetailProps & { data: CombinationRecord;
               <CardSaveBar
                 dirty={dirty}
                 saving={saving}
-                canSave={Boolean(card.draft.name.trim()) && card.draft.chosen.length > 0}
+                canSave={!saving}
                 changeToken={card.changeToken}
                 onSave={handleSaveCombo}
                 onReset={card.reset}
@@ -1381,11 +1440,18 @@ function ComboDetailView(props: ResourceDetailProps & { data: CombinationRecord;
           >
             <div className="sp-form">
               <div className="sp-form-row">
-                <Field label={t("hand.form.name", "名称")} htmlFor={`${idPrefix}-cname`} required>
+                <Field
+                  label={t("hand.form.name", "名称")}
+                  htmlFor={`${idPrefix}-cname`}
+                  required
+                  error={!card.draft.name.trim() ? t("hand.val.nameRequired", "请输入名称。") : undefined}
+                  reserveMessageSlot
+                >
                   <input
                     id={`${idPrefix}-cname`}
                     className="sp-input"
                     value={card.draft.name}
+                    aria-invalid={!card.draft.name.trim() || undefined}
                     onChange={(e) => card.patchDraft({ name: e.target.value })}
                   />
                 </Field>

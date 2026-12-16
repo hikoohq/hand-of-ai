@@ -15,6 +15,7 @@ import {
   StatusBadge,
   WorkbenchList,
   useCardDensity,
+  usePaperToast,
   useUiBridge,
   useUiLocale,
   useViewportTier,
@@ -61,6 +62,7 @@ export function ConsumersView({
 }) {
   const locale = useUiLocale();
   const bridge = useUiBridge();
+  const toast = usePaperToast();
   const tier = useViewportTier();
 
   const [targets, setTargets] = useState<ConsumerTarget[]>([]);
@@ -79,6 +81,7 @@ export function ConsumersView({
   const { density, setDensity } = useCardDensity(view);
 
   const detailSeqRef = useRef(0);
+  const hasLoadedTargetsRef = useRef(false);
   const selectedRef = useRef(selectedRouteId);
   selectedRef.current = selectedRouteId;
 
@@ -131,25 +134,38 @@ export function ConsumersView({
     [locale],
   );
 
+  const layersRef = useRef<ConsumerLayers | null>(null);
+  layersRef.current = layers;
+  const loadedRouteIdRef = useRef<string | null>(null);
+
   const loadLayers = useCallback(
     async (routeId: string) => {
       if (!bridge) return;
       const seq = ++detailSeqRef.current;
+      const switchingRoute = loadedRouteIdRef.current !== routeId;
       setSelectedRouteId(routeId);
       setLayersError(null);
+      if (switchingRoute) setLayers(null);
       setMobileView("detail");
       setDesktopMode((prev) => (prev === "list" ? "split" : prev));
       try {
         const res = await bridge.invoke<ConsumerLayers>("tooling.consumers.layers", { routeId });
         if (seq !== detailSeqRef.current) return;
+        loadedRouteIdRef.current = routeId;
         setLayers(res);
       } catch (err) {
         if (seq !== detailSeqRef.current) return;
+        const msg = errorText(err);
+        if (!switchingRoute && layersRef.current) {
+          toast.push({ tone: "error", text: msg });
+          return;
+        }
+        loadedRouteIdRef.current = null;
         setLayers(null);
-        setLayersError(errorText(err));
+        setLayersError(msg);
       }
     },
-    [bridge],
+    [bridge, toast],
   );
 
   const loadConsumers = useCallback(async () => {
@@ -161,6 +177,7 @@ export function ConsumersView({
         {},
       );
       const nextTargets = res.targets ?? [];
+      hasLoadedTargetsRef.current = true;
       setTargets(nextTargets);
       setComplete(res.complete !== false);
       const cur = selectedRef.current;
@@ -172,9 +189,14 @@ export function ConsumersView({
         setLayers(null);
       }
     } catch (err) {
-      setListError(errorText(err));
+      const message = errorText(err);
+      if (hasLoadedTargetsRef.current) {
+        toast.push({ tone: "error", text: message });
+      } else {
+        setListError(message);
+      }
     }
-  }, [bridge, loadLayers]);
+  }, [bridge, loadLayers, toast]);
 
   useEffect(() => {
     if (refreshTick > 0) void loadConsumers();
