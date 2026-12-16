@@ -1,19 +1,57 @@
-# AI 之手 · Hand of AI
+简体中文 | [English](./README_EN.md)
 
-AI 之手是 Hikoo 的 Skill、MCP 与组合管理插件。桌面壳可以单独打开工具窗口。Skill、MCP、组合和 Harness 的公开文件都位于 `HIKOO_HOME`（默认 `~/.hikoo`），也可由其他程序按开放规范读写。
+[![Hikoo](https://img.shields.io/badge/Project-Hikoo-blue)](https://github.com/hikoohq/hikoo)
+[![Releases](https://img.shields.io/badge/Desktop-Releases-blue)](https://github.com/hikoohq/hikoo/releases)
+[![Website](https://img.shields.io/badge/Hikoo-Website-555)](https://hikoohq.com)
+[![License](https://img.shields.io/badge/License-Apache--2.0-green)](./LICENSE)
+
+# AI之手 · Hand of AI — Skill 与 MCP 工具管理
+
+AI之手管理 Hikoo 的 Skill、MCP 服务和工具组合。它可以在 Hikoo 主应用中使用，也提供独立桌面窗口。
+
+## 核心能力
+
+- 在 `~/.hikoo` 管理开放格式的 Skill 包，登记本机 stdio 与远程 HTTP/SSE MCP 服务，并查看系统按角色自动注入的内置 MCP。
+- 使用前由底座预览并确认 MCP 的实际命令或端点，运行时分开注入所需凭据。
+- 将 Skill 和 MCP 归入可复用的工具组合。会话启动时去重并固定本次会话使用的工具。
+- 查询 Skill 和 MCP 在工具组合与身份中的使用情况。
+- 从 Market of AI 采用资源，或导出并提交可共享的工具配置。
 
 ## 下载安装
 
-AI之手（Hand of AI）既内置于 **Hikoo** 主应用，也提供独立桌面应用安装包（`Hand-of-AI-*`），请前往 [Hikoo Releases](https://github.com/hikoohq/hikoo/releases) 或 [Hikoo 官网下载页](https://hikoohq.com/download) 下载（macOS / Windows / Linux）。
+从 [Hikoo Releases](https://github.com/hikoohq/hikoo/releases) 或 [Hikoo 下载页](https://hikoohq.com/download) 选择适合系统与架构的安装包。独立窗口请选择文件名以 `Hand-of-AI-` 开头的安装包。在 Hikoo 内使用时选择 `Hikoo-` 主应用安装包。
 
-> 所有 6 款 Hikoo 桌面应用均统一由 [`hikoohq/hikoo`](https://github.com/hikoohq/hikoo/releases) 发版，本仓不单独重复上传安装包。
+Hikoo 的六款桌面应用统一在 `hikoohq/hikoo` 发布，本仓提供插件源码。
 
-- **资源管理**支持导入 Skill、登记 MCP、编辑组合和标签。删除资源后，已运行会话继续使用启动时的冻结副本。
-- **凭据**在 Hikoo 主窗口录入。插件只展示键名及配置状态。后台根据配置、可执行目标和选定的 Harness 验证确认记录，再为连接检查和运行注入凭据。
-- **工具组合**按类型与目标去重；配置冲突需修改来源。v1 在启动时冻结所选内容，遇到显式历史版本会终止准备并提示原因。
-- **市场分类与本机标签**各自存储。资源以 `categories` 保存分类，读取旧资源时会识别单选 `category`。本机标签通过 Core 的 `tags.*` 写入，旧宿主仍能读取已在资源中保存的标签。
-- **市场同步**通过 `market.skills.export/apply` 与 `market.mcps.export/apply` 供 `hikoo.market` 导出纯资源并按 `expectedRevision` 写回本机。`tooling.consumers` 用于查询真实使用方。材料记录由后台按调用身份管理。
+## 从源码构建
 
-依赖的 `vortex-of-ai` 工作区与本仓库放在同一级目录；先在那里执行 `pnpm install` 和 `pnpm build`，再在此执行 `pnpm install`、`pnpm build`、`pnpm typecheck` 和 `pnpm check:boundaries`。
+使用 Git、Node.js 22.12 或更新版本与 pnpm 10.31.0。从本仓根目录开始。
 
-`pnpm pack:release --key <Ed25519私钥文件> --out <目录>` 会生成自包含 ESM 后端、Weaver 页面资源、压缩包、SHA-256 与签名 JSON。签名覆盖插件 ID、版本、目标平台与完整压缩包摘要。使用 Hikoo CLI 的 `install` 命令安装压缩包和签名文件，再用 `--open hikoo.hand-of-ai` 打开窗口。
+1. 在相邻目录检出底座，以 `vortex.ref` 指定的提交为准。已有相邻副本时跳过克隆。
+
+   ```sh
+   git clone https://github.com/hikoohq/vortex-of-ai.git ../vortex-of-ai
+   git -C ../vortex-of-ai checkout --detach "$(cat vortex.ref)"
+   ```
+
+2. 在相邻的 `vortex-of-ai` 目录安装依赖并构建底座。
+
+   ```sh
+   (cd ../vortex-of-ai && pnpm install --frozen-lockfile && pnpm run build)
+   ```
+
+3. 在本仓安装依赖并构建插件与界面产物。
+
+   ```sh
+   pnpm install --frozen-lockfile && pnpm run build
+   ```
+
+运行 `pnpm run verify` 检查仓库健康、类型与依赖边界，并执行测试。
+
+单独运行时可用 `pnpm run build` 构建插件、`pnpm run typecheck` 检查类型、`pnpm run test` 运行测试，或用 `pnpm run check:boundaries` 检查依赖边界。
+
+## 相关仓库与许可
+
+- [Hikoo 主仓](https://github.com/hikoohq/hikoo) 提供产品总览与桌面发版。
+- [Vortex of AI](https://github.com/hikoohq/vortex-of-ai) 提供桌面基座与插件运行时。
+- 本仓采用 [Apache-2.0](./LICENSE) 许可。归属声明见 [NOTICE](./NOTICE)。
