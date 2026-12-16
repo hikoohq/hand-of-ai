@@ -53,7 +53,6 @@ test("SkillDetailView renders a lightweight copy-ID button next to targetId for 
                 onSaved={() => {}}
                 onJump={() => {}}
                 onRefreshCurrentMcp={async () => {}}
-                onSaveUserTags={async () => {}}
                 onOpenMerge={() => {}}
                 onOpenPublish={() => {}}
                 onDeleteSkill={() => {}}

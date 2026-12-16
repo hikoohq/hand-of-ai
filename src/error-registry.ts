@@ -6,6 +6,5 @@ export const PLUGIN_ERROR_REGISTRY: readonly ErrorRegistryEntry[] = [
   { code: "INVALID_MCP_CWD", ref: "HD-1021", categories: ["INVALID_ARGUMENT"], retryable: false },
   { code: "MCP_ID_EXISTS", ref: "HD-1039", categories: ["CONFLICT"], retryable: false },
   { code: "SKILL_SYMLINK_ESCAPE", ref: "HD-1040", categories: ["INVALID_ARGUMENT"], retryable: false },
-  { code: "TOOL_SAVE_RESTORE_FAILED", ref: "HD-1067", categories: ["FAILED_PRECONDITION"], retryable: false },
   { code: "UNRECOGNIZED_MCP_CREDENTIAL_KEY", ref: "HD-1056", categories: ["INVALID_ARGUMENT"], retryable: false },
 ];

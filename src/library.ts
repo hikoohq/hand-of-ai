@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { realpath, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, isAbsolute, join } from "node:path";
-import { conflict, failedPrecondition, invalidArgument, isVortexError, MARKET_MARKER, type PluginHostBridge } from "@hikoo-core/ai-law-contracts";
+import { conflict, failedPrecondition, invalidArgument, isVortexError, MARKET_MARKER, type PluginHostBridge, type PluginLogger } from "@hikoo-core/ai-law-contracts";
 import {
   checkId,
   configDigest,
@@ -233,23 +233,28 @@ export class OpenLibrary {
   constructor(
     readonly home: string,
     private readonly host: PluginHostBridge,
+    private readonly logger: Pick<PluginLogger, "warn"> = console,
   ) { this.userTags = new UserTagsClient(host); }
 
-  private callCore<T = unknown>(method: string, params: Record<string, unknown>) {
+  private async callCore<T = unknown>(method: string, params: Record<string, unknown>) {
     return this.host.callCapability<T>("hikoo.core", method, params, { pluginId: "vortex.core" });
   }
 
-  private async rollbackCreate(kind: Tool["kind"], id: string) {
+  private async rollbackCreate(kind: "mcp" | "combination", id: string) {
     const remove = kind === "mcp"
       ? this.callCore("mcp.remove", { mcpId: id })
       : removeResource(this.home, kind, id);
-    await this.restoreSave([remove, this.userTags.remove(kind, id)]);
+    const results = await Promise.allSettled([remove, this.userTags.remove(kind, id)]);
+    for (const result of results) {
+      if (result.status === "rejected")
+        this.logger.warn("Could not clean up a failed tool creation.", { kind, id, error: String(result.reason) });
+    }
   }
 
-  private async restoreSave(steps: Promise<unknown>[]) {
-    const results = await Promise.allSettled(steps);
-    if (results.some(result => result.status === "rejected"))
-      throw failedPrecondition("工具保存失败，无法完整恢复先前的配置。", { code: "TOOL_SAVE_RESTORE_FAILED" });
+  private async restoreDocument({ kind, id, document }: Mcp | Combination) {
+    await writeResource(this.home, kind, id, document, { replace: true }).catch(error => {
+      this.logger.warn("Could not restore the tool document after a failed save.", { kind, id, error: String(error) });
+    });
   }
 
   async list(p: Document) {
@@ -388,21 +393,10 @@ export class OpenLibrary {
       targetId,
     };
     const tags = userTags;
-    let restoreTags: (() => Promise<void>) | undefined;
-    const prepareStage = tags === undefined ? undefined : async (stage: string) => {
-      await readSkill(stage, id);
-      const restore = await this.userTags.restorePoint("skill", id);
-      await this.userTags.set("skill", id, tags);
-      restoreTags = restore;
-    };
-    try {
-      return prior && "files" in source && p.files === undefined
-        ? await putSkillEdits(this.home, prior, metadata, source.files, prepareStage)
-        : await putSkill(this.home, id, source, metadata, replace, prepareStage);
-    } catch (error) {
-      if (restoreTags) await this.restoreSave([restoreTags()]);
-      throw error;
-    }
+    const prepareStage = tags === undefined ? undefined : () => this.userTags.set("skill", id, tags);
+    return prior && "files" in source && p.files === undefined
+      ? putSkillEdits(this.home, prior, metadata, source.files, prepareStage)
+      : putSkill(this.home, id, source, metadata, replace, prepareStage);
   }
   async getMcp(p: Document) {
     const m = (await readResource(this.home, "mcp", checkId(p.id))) as Mcp,
@@ -529,47 +523,18 @@ export class OpenLibrary {
       throw error;
     }
     const deletedKeys = new Set([...prevSecretKeys.filter(key => !nextSecretKeys.has(key)), ...clearSecretKeys]);
-    const affectedKeys = new Set([...deletedKeys, ...secretValues.map(([key]) => key)]);
-    const previousSecrets = new Map(await Promise.all(prevSecretKeys.filter(key => affectedKeys.has(key)).map(async key => {
-      try {
-        const { value } = await this.callCore<{ value: string }>("mcp.secrets.read", { mcpId: id, key });
-        return [key, value] as const;
-      } catch (error) {
-        if (!isVortexError(error) || error.code !== "FAILED_PRECONDITION") throw error;
-        return [key, undefined] as const;
-      }
-    })));
-    const restoreTags = prior && userTags !== undefined ? await this.userTags.restorePoint("mcp", id) : undefined;
-    const writtenSecrets: string[] = [];
-    let tagsWritten = false;
     await writeResource(this.home, "mcp", id, patch);
     try {
-      if (userTags !== undefined) {
-        await this.userTags.set("mcp", id, userTags);
-        tagsWritten = true;
-      }
+      if (userTags !== undefined) await this.userTags.set("mcp", id, userTags);
       for (const key of deletedKeys) {
         await this.callCore("mcp.secrets.delete", { mcpId: id, key });
-        writtenSecrets.push(key);
       }
       for (const [key, value] of secretValues) {
         await this.callCore("mcp.secrets.set", { mcpId: id, key, value });
-        writtenSecrets.push(key);
       }
     } catch (error) {
-      if (!prior) await this.rollbackCreate("mcp", id);
-      else {
-        // Credential restoration uses the old declarations to authorize writing the old values.
-        await this.restoreSave([writeResource(this.home, "mcp", id, prior.document, { replace: true })]);
-        await this.restoreSave([
-          ...(tagsWritten && restoreTags ? [restoreTags()] : []),
-          ...writtenSecrets.map(key => {
-            const value = previousSecrets.get(key);
-            return value === undefined ? this.callCore("mcp.secrets.delete", { mcpId: id, key })
-              : this.callCore("mcp.secrets.set", { mcpId: id, key, value });
-          }),
-        ]);
-      }
+      if (prior) await this.restoreDocument(prior);
+      else await this.rollbackCreate("mcp", id);
       throw error;
     }
     return { id };
@@ -619,7 +584,7 @@ export class OpenLibrary {
     try {
       if (userTags !== undefined) await this.userTags.set("combination", id, userTags);
     } catch (error) {
-      if (prior) await this.restoreSave([writeResource(this.home, "combination", id, prior.document, { replace: true })]);
+      if (prior) await this.restoreDocument(prior);
       else await this.rollbackCreate("combination", id);
       throw error;
     }

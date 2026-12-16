@@ -423,7 +423,6 @@ export function SkillFormPane({
               <UserTagEditor
                 itemKey="skill-create-draft"
                 label={t("hand.form.myTagsDraft", "我的标签（选填，随主保存写入）")}
-                hint={t("hand.form.myTagsHint", "仅本机生效，升级不覆盖、导出不外泄。")}
                 userTags={userTags}
                 suggestions={allTags}
                 onChange={setUserTags}
@@ -845,7 +844,6 @@ export function McpFormPane({
               <UserTagEditor
                 itemKey="mcp-create-draft"
                 label={t("hand.form.myTagsDraft", "我的标签（选填，随主保存写入）")}
-                hint={t("hand.form.myTagsHint", "仅本机生效，升级不覆盖、导出不外泄。")}
                 userTags={userTags}
                 suggestions={allTags}
                 onChange={setUserTags}
@@ -1266,7 +1264,6 @@ export function CombinationFormPane({
               <UserTagEditor
                 itemKey="combo-create-draft"
                 label={t("hand.form.myTagsDraft", "我的标签（选填，随主保存写入）")}
-                hint={t("hand.form.myTagsHint", "仅本机生效，升级不覆盖、导出不外泄。")}
                 userTags={userTags}
                 suggestions={allTags}
                 onChange={setUserTags}

@@ -703,7 +703,6 @@ function HandAppInner() {
         className="hand-root"
         id="hand-page"
         data-dialog-inert-root=""
-        inert={modalOpen}
         onFocusCapture={(event) => {
           if (!modalOpen && event.target instanceof HTMLElement) {
             lastFocusRef.current = event.target;

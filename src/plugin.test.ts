@@ -100,21 +100,21 @@ test("Skills, MCPs and combinations support CRUD, tags and resolution", async (t
 });
 test("MCP credentials stay in Vault and obsolete keys are deleted", async (t) => {
   const id = "test-mcp", value = "vault-only-fixture";
+  const vaultError = unavailable("Vault write failed.");
   const vault = new Map<string, string>();
-  let rejectNextWrite = false;
-  const { home, ui, list, calls } = await setup(t, async ({ method, params }, home) => {
+  let rejectNextWrite = false, rejectRemoval = false;
+  const { home, ui, list, calls, tagStore } = await setup(t, async ({ method, params }, home) => {
     const key = String(params.key);
     if (method === "mcp.secrets.set") {
-      const persisted = await readFile(join(home, "mcp", id + ".json"), "utf8");
-      assert.ok(persisted.includes("mcp/" + id + "/" + key));
+      const mcpId = String(params.mcpId);
+      const persisted = await readFile(join(home, "mcp", mcpId + ".json"), "utf8");
+      assert.ok(persisted.includes("mcp/" + mcpId + "/" + key));
       assert.ok(!persisted.includes(String(params.value)) && !Object.hasOwn(JSON.parse(persisted), "secretValues"));
-      if (rejectNextWrite) { rejectNextWrite = false; throw unavailable("Vault write failed."); }
+      if (rejectNextWrite) { rejectNextWrite = false; throw vaultError; }
       vault.set(key, String(params.value));
     }
-    if (method === "mcp.secrets.read") {
-      if (!vault.has(key)) throw failedPrecondition("Credential not configured.");
-      return { value: vault.get(key) };
-    }
+    if (method === "mcp.secrets.read") assert.fail("Saving must not read plaintext credentials.");
+    if (method === "mcp.remove" && rejectRemoval) throw failedPrecondition("Tool cleanup failed.");
     if (method === "mcp.secrets.delete") vault.delete(key);
     if (method === "mcp.secrets.status") return (params.keys as string[]).map(key => ({ key, configured: vault.has(key) }));
     return true;
@@ -147,10 +147,9 @@ test("MCP credentials stay in Vault and obsolete keys are deleted", async (t) =>
   const draft = { ...config, id, name: "Updated", cwd: "  ", env: ["TOKEN", "NEW"], clearSecretKeys: ["TOKEN"],
     secretValues: { NEW: "replacement-secret" }, userTags: ["updated"] };
   rejectNextWrite = true;
-  await assert.rejects(() => ui("mcp.save", draft), { code: "UNAVAILABLE" });
+  await assert.rejects(() => ui("mcp.save", draft), error => error === vaultError);
   assert.deepEqual(JSON.parse(await readFile(file, "utf8")), adopted);
-  assert.deepEqual([...vault], [["TOKEN", value]]);
-  assert.deepEqual((await ui<{ userTags: string[] }>("mcp.get", { id })).userTags, ["vault"]);
+  assert.equal(vault.size, 0);
   await ui("mcp.save", draft);
   assert.equal(JSON.parse(await readFile(file, "utf8")).cwd, undefined);
   const saved = await ui<{ env: { key: string; configured: boolean }[]; userTags: string[] }>("mcp.get", { id });
@@ -161,19 +160,26 @@ test("MCP credentials stay in Vault and obsolete keys are deleted", async (t) =>
   assert.deepEqual((await ui<{ marketCategories: string[] }>("mcp.get", { id })).marketCategories, ["工程"]);
   assert.equal(await ui("mcp.delete", { id }), true);
   assert.deepEqual(calls.at(-1)?.method, "mcp.remove");
+  const failedId = "failed-mcp";
+  rejectNextWrite = rejectRemoval = true;
+  await assert.rejects(() => ui("mcp.save", {
+    ...config, targetId: failedId, env: ["TOKEN"], secretValues: { TOKEN: value }, userTags: ["temporary"],
+  }), error => error === vaultError);
+  assert.deepEqual(resolveResourceUserTags(tagStore, "mcp", failedId), []);
 });
 
 test("the combined Skill save stages content and tags together", async t => {
   let rejectTags = false;
+  const tagError = unavailable("Tag store unavailable.");
   const { ui, methods } = await setup(t, ({ method }) => {
-    if (rejectTags && method === "tags.set") throw unavailable("Tag store unavailable.");
+    if (rejectTags && method === "tags.set") throw tagError;
   });
   const id = "review", create = { create: true, id, content: "First", userTags: ["initial"] };
   await assert.rejects(async () => methods["ui.skills.save"](create, externalPlugin), { code: "FORBIDDEN" });
   await ui("skills.save", create);
   const get = () => ui<{ content: string; userTags: string[] }>("skills.get", { id });
   rejectTags = true;
-  await assert.rejects(() => ui("skills.save", { id, content: "Later", userTags: ["changed"] }), { code: "UNAVAILABLE" });
+  await assert.rejects(() => ui("skills.save", { id, content: "Later", userTags: ["changed"] }), error => error === tagError);
   const previous = await get();
   assert.deepEqual([previous.content.endsWith("First"), previous.userTags], [true, ["initial"]]);
   rejectTags = false;

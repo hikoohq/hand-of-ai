@@ -1,5 +1,5 @@
 import type { PluginHostBridge, UserTagsStoreFile } from "@hikoo-core/ai-law-contracts";
-import { resolveResourceUserTags, userTagKey, type Combination, type Mcp, type Skill } from "@hikoo-core/ai-scroll-spec";
+import { resolveResourceUserTags, type Combination, type Mcp, type Skill } from "@hikoo-core/ai-scroll-spec";
 
 type UserTagResource = Pick<Skill | Mcp | Combination, "kind" | "id">;
 export class UserTagsClient {
@@ -23,12 +23,5 @@ export class UserTagsClient {
 
   async remove(kind: UserTagResource["kind"], id: string): Promise<void> {
     await this.host.callCapability("hikoo.core", "tags.remove", { kind, id }, { pluginId: "vortex.core" });
-  }
-
-  async restorePoint(kind: UserTagResource["kind"], id: string) {
-    const store = await this.list(), key = userTagKey(kind, id);
-    if (!Object.hasOwn(store.items, key) && !Object.hasOwn(store.categories ?? {}, key)) return () => this.remove(kind, id);
-    const tags = resolveResourceUserTags(store, kind, id);
-    return () => this.set(kind, id, tags);
   }
 }

@@ -115,7 +115,7 @@ const tagsSaveSchema = z.object({
 
 export function createHandOfAiPlugin(): PluginModule {
   return definePlugin(PLUGIN_MANIFEST, (context, kit) => {
-    const lib = new OpenLibrary(resolveHikooHome(context.homeDir), context.host);
+    const lib = new OpenLibrary(resolveHikooHome(context.homeDir), context.host, context.logger);
     const consumers = new ConsumersDirectory(lib.home, (layers, resources) => lib.resolve(layers, resources));
     const callCore = <T = unknown>(method: string, params: Record<string, unknown>) =>
       context.host.callCapability<T>("hikoo.core", method, params, { pluginId: "vortex.core" });

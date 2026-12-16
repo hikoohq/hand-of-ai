@@ -268,8 +268,6 @@ export interface ResourceDetailProps {
   onJump: (sel: ResourceSelection) => void;
   onJumpHarnessTab?: () => void;
   onRefreshCurrentMcp: (mcpId: string) => Promise<void>;
-  /** @deprecated Tags are persisted via the unified resource save RPC and bottom PageSaveBar. */
-  onSaveUserTags?: (kind: ResourceSelection["kind"], id: string, tags: string[]) => Promise<void>;
   onOpenPublish?: (kind: "skill" | "mcp", id: string) => void;
   onDeleteSkill: (id: string, name: string) => void;
   onDeleteMcp: (id: string, name: string) => void;
@@ -430,7 +428,7 @@ function SkillDetailView(props: ResourceDetailProps & { data: SkillDetail; usage
     }
 
     const entityId = data.id;
-    if (readOnly) {
+    if (readOnly || (!basicDirty && tagsDirty)) {
       if (!tagsDirty) return;
       setSaving(true);
       try {
@@ -823,18 +821,12 @@ function McpDetailView(props: ResourceDetailProps & { data: McpDetail; usage: Co
   const secretsDirty = !readOnly && !sameMcpSecrets(pageDraft.draft, pageDraft.baseline);
   const tagsDirty = !deepEqualSlice(pageDraft.draft.userTags, pageDraft.baseline.userTags);
   const dirty = pageDraft.dirty;
+  const entityIdRef = useRef(data.id);
+  entityIdRef.current = data.id;
 
   useEffect(() => {
     setSaveError(null);
   }, [data.id, pageDraft.changeToken]);
-
-  useEffect(() => {
-    if (!mcpSecretsResetTick) return;
-    pageDraft.setDraft((prev) => {
-      if (Object.keys(prev.secretDrafts).length === 0 && prev.clearSecretKeys.length === 0) return prev;
-      return { ...prev, secretDrafts: {}, clearSecretKeys: [] };
-    });
-  }, [mcpSecretsResetTick, pageDraft]);
 
   useEffect(() => {
     onDirtyChange?.(dirty);
@@ -961,7 +953,7 @@ function McpDetailView(props: ResourceDetailProps & { data: McpDetail; usage: Co
     }
 
     const entityId = data.id;
-    if (readOnly) {
+    if (readOnly || (!connDirty && !secretsDirty && tagsDirty)) {
       if (!tagsDirty) return;
       setSaving(true);
       try {
@@ -1048,7 +1040,10 @@ function McpDetailView(props: ResourceDetailProps & { data: McpDetail; usage: Co
       let sentHeaders = false;
       if (snap.transport === "stdio") {
         payload.command = snap.command.trim();
-        payload.args = snap.argsText.split(/\r?\n/).filter((line) => line.length > 0);
+        payload.args =
+          !transportChanged && snap.argsText === base.argsText
+            ? [...(data.args ?? [])]
+            : snap.argsText.split(/\r?\n/).filter((line) => line.length > 0);
         const trimmedCwd = snap.cwd.trim();
         if (trimmedCwd) payload.cwd = trimmedCwd;
         if (transportChanged || JSON.stringify(declaredKeys) !== JSON.stringify(credentialKeys(base.envText))) {
@@ -1077,20 +1072,43 @@ function McpDetailView(props: ResourceDetailProps & { data: McpDetail; usage: Co
       if (clearSecretKeys.length > 0) payload.clearSecretKeys = clearSecretKeys;
 
       const rec = await bridge.invoke<{ id: string }>("ui.mcp.save", payload);
+      const submittedSecretDrafts = snap.secretDrafts;
+      const submittedClearSet = new Set(snap.clearSecretKeys);
       const committed: McpPageDraft = {
         ...snap,
-        envText: sentEnv ? snap.envText : serverDraft.envText,
-        headersText: sentHeaders ? snap.headersText : serverDraft.headersText,
+        envText: sentEnv ? snap.envText : base.envText,
+        headersText: sentHeaders ? snap.headersText : base.headersText,
         secretDrafts: {},
         clearSecretKeys: [],
       };
-      pageDraft.setDraft((prev) => ({
-        ...prev,
-        envText: sentEnv ? prev.envText : serverDraft.envText,
-        headersText: sentHeaders ? prev.headersText : serverDraft.headersText,
-        secretDrafts: {},
-        clearSecretKeys: [],
-      }));
+      if (entityIdRef.current === entityId) {
+        pageDraft.setDraft((prev) => {
+          const nextSecretDrafts: Record<string, string> = {};
+          for (const [k, v] of Object.entries(prev.secretDrafts)) {
+            if (submittedSecretDrafts[k] !== v) {
+              nextSecretDrafts[k] = v;
+            }
+          }
+          const nextClearSecretKeys = prev.clearSecretKeys.filter((k) => !submittedClearSet.has(k));
+          const nextEnvText = !sentEnv && prev.envText === snap.envText ? base.envText : prev.envText;
+          const nextHeadersText = !sentHeaders && prev.headersText === snap.headersText ? base.headersText : prev.headersText;
+          if (
+            nextEnvText === prev.envText &&
+            nextHeadersText === prev.headersText &&
+            deepEqualSlice(nextSecretDrafts, prev.secretDrafts) &&
+            deepEqualSlice(nextClearSecretKeys, prev.clearSecretKeys)
+          ) {
+            return prev;
+          }
+          return {
+            ...prev,
+            envText: nextEnvText,
+            headersText: nextHeadersText,
+            secretDrafts: nextSecretDrafts,
+            clearSecretKeys: nextClearSecretKeys,
+          };
+        });
+      }
       pageDraft.commit(committed, entityId);
       await onSaved({
         id: rec.id,
@@ -1475,8 +1493,17 @@ function ComboDetailView(props: ResourceDetailProps & { data: CombinationRecord;
     id: data.id,
     revision: data.revision,
   });
-  if (revisionRef.current.id !== data.id || !basicDirty) {
+  const committedRevRef = useRef<{ id: string; stalePropRev: string } | null>(null);
+  if (revisionRef.current.id !== data.id) {
     revisionRef.current = { id: data.id, revision: data.revision };
+    committedRevRef.current = null;
+  } else {
+    if (committedRevRef.current && committedRevRef.current.id === data.id && data.revision !== committedRevRef.current.stalePropRev) {
+      committedRevRef.current = null;
+    }
+    if (!dirty && (!committedRevRef.current || data.revision !== committedRevRef.current.stalePropRev)) {
+      revisionRef.current = { id: data.id, revision: data.revision };
+    }
   }
 
   useEffect(() => {
@@ -1701,20 +1728,19 @@ function ComboDetailView(props: ResourceDetailProps & { data: CombinationRecord;
     setSaving(true);
     try {
       const trimmedDesc = snap.description.trim();
-      const rec = await bridge.invoke<{ id: string }>("ui.combinations.save", {
+      const submittedRevision = revisionRef.current.revision;
+      const rec = await bridge.invoke<{ id: string; revision?: string }>("ui.combinations.save", {
         id: entityId,
-        expectedRevision: itemsChanged ? revisionRef.current.revision : data.revision,
+        expectedRevision: submittedRevision,
         name: trimmedName,
         ...(trimmedDesc ? { description: trimmedDesc } : {}),
         userTags: [...snap.userTags],
         items,
       });
-      const committed: ComboPageDraft = itemsChanged ? snap : { ...snap, chosen: serverDraft.chosen };
-      if (!itemsChanged) {
-        pageDraft.setDraft((prev) => ({ ...prev, chosen: serverDraft.chosen }));
-      }
-      pageDraft.commit(committed, entityId);
-      revisionRef.current = { id: entityId, revision: data.revision };
+      const nextRevision = rec.revision ?? data.revision;
+      revisionRef.current = { id: entityId, revision: nextRevision };
+      committedRevRef.current = nextRevision !== data.revision ? { id: entityId, stalePropRev: data.revision } : null;
+      pageDraft.commit(snap, entityId);
       await onSaved({
         id: rec.id,
         title: trimmedName || rec.id,

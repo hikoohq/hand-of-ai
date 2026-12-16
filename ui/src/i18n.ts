@@ -483,7 +483,7 @@ const HAND_MESSAGES: MessageBundle = {
     en: "Group your favorite Skills and MCPs and attach them to an identity or project group in one go.",
   },
   "hand.secrets.readonlySub": { "zh-CN": "原生映射凭据由来源引擎管理并同步，此处仅支持只读核验。", en: "Mapped credentials are managed by the source local engine and read-only here." },
-  "hand.secrets.readonlyNotice": { "zh-CN": "该 MCP 映射自原生本机引擎配置，密钥值由来源目录同步托管；如需变更请在原引擎修改，我的标签仍可即时编辑。", en: "This MCP is mapped from a native local engine. Edit secrets in the source engine; private tags remain editable." },
+  "hand.secrets.readonlyNotice": { "zh-CN": "该 MCP 映射自原生本机引擎配置，密钥值由来源目录同步托管；如需变更请在原引擎修改，我的标签仍可经底部保存栏维护。", en: "This MCP is mapped from a native local engine. Edit secrets in the source engine; your tags can still be saved via the bottom save bar." },
   "hand.pill.readonlyNative": { "zh-CN": "原生映射只读", en: "Native Read-only" },
 
   // #5 Combo inline accordion preview
