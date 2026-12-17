@@ -26,8 +26,10 @@
         "tooling.consumers.find",
         "market.skills.export",
         "market.skills.apply",
+        "market.skills.delete",
         "market.mcps.export",
-        "market.mcps.apply"
+        "market.mcps.apply",
+        "market.mcp.delete"
       ]
     }
   ],

@@ -41,7 +41,7 @@ import {
   type ResourceSelection,
 } from "./hand-types.js";
 
-type HandTabId = "skill" | "mcp" | "combinations" | "consumers" | "market" | "identities" | "cli-workbench" | "settings";
+type HandTabId = "skill" | "mcp" | "combinations" | "consumers" | "identities" | "cli-workbench" | "settings";
 
 const TAB_FOR_KIND: Record<ResourceKind, HandTabId> = {
   skill: "skill",
@@ -91,6 +91,7 @@ function HandAppInner() {
   const toast = usePaperToast();
 
   const [tab, setTab] = useState<HandTabId>("skill");
+  const [marketOpenKind, setMarketOpenKind] = useState<"skill" | "mcp" | null>(null);
   const [skills, setSkills] = useState<CatalogItem[]>([]);
   const [mcp, setMcp] = useState<CatalogItem[]>([]);
   const [builtinMcps, setBuiltinMcps] = useState<BuiltinMcpServerInfo[]>([]);
@@ -300,6 +301,7 @@ function HandAppInner() {
       const next = nextId as HandTabId;
       if (next === tabRef.current) return;
       guardCurrentTabDirty(() => {
+        setMarketOpenKind(null);
         setTab(next);
         if (next === "skill" || next === "mcp" || next === "combinations") void loadResources({ keepDetail: false });
         else if (next === "consumers") setConsumersRefreshTick((n) => n + 1);
@@ -312,6 +314,7 @@ function HandAppInner() {
     (sel: ResourceSelection) => {
       const targetTab = TAB_FOR_KIND[sel.kind];
       const jump = () => {
+        setMarketOpenKind(null);
         setKindSelection(sel.kind, sel.id);
         setTab(targetTab);
       };
@@ -334,6 +337,7 @@ function HandAppInner() {
     (kind: ResourceKind) => {
       const targetTab = TAB_FOR_KIND[kind];
       const open = () => {
+        setMarketOpenKind(null);
         setTab(targetTab);
         setCreateRequestByKind((prev) => ({ ...prev, [kind]: prev[kind] + 1 }));
       };
@@ -430,39 +434,127 @@ function HandAppInner() {
     onLaunchCombo: (combo: { id: string; name: string }) => setLaunchCombo(combo),
   };
 
+  const renderCategoryMarket = (kind: "skill" | "mcp") => (
+    <div className="hand-market-source">
+      <MarketPanel
+        bookmark={kind}
+        active={tab === kind && marketOpenKind === kind}
+        surface={surface}
+        onBack={() => setMarketOpenKind(null)}
+        backLabel={
+          kind === "skill"
+            ? t("hand.market.backToSkill", "← 返回 Skill")
+            : t("hand.market.backToMcp", "← 返回 MCP")
+        }
+        onInstalled={async (result) => {
+          if (!bridge) throw new Error(t("hand.market.bridgeMissing", "无法连接 AI之手。"));
+          const targets = result.target.targets.filter((target) => target.kind === kind);
+          if (!targets.length) throw new Error(t("hand.market.noLocalTargets", "采用回执中没有本机资源。"));
+          const collection = kind === "skill" ? "tool-manager.skills" : "tool-manager.mcp";
+          for (const target of targets) {
+            const detail = await bridge.invoke<{ item: CatalogItem }>("tooling.items.get", { collection, id: target.id });
+            if (detail.item.id !== target.id) throw new Error(t("hand.market.targetMismatch", "本机资源与采用回执不符。"));
+          }
+          try {
+            await loadResources({ throwOnError: true });
+          } catch {
+            toast.push({
+              tone: "warn",
+              title: t("hand.market.installRefreshWarnTitle", "已安装，但本地列表刷新失败"),
+              text: t("hand.market.installRefreshWarnText", "资源已写入本机，请手动刷新本地列表查看最新状态。"),
+            });
+          }
+        }}
+        onViewLocal={(target) => {
+          if (target.kind === kind) handleJumpResource({ kind, id: target.id });
+        }}
+        onUninstallLocal={async (target) => {
+          if (!bridge) throw new Error(t("hand.market.bridgeMissing", "无法连接 AI之手。"));
+          if (target.kind !== kind) throw new Error(t("hand.market.unexpectedTarget", "采用回执未返回 Skill 或 MCP。"));
+          await bridge.invoke("market.uninstall", { type: kind, localId: target.id });
+          setSelectedByKind((prev) => (prev[kind] === target.id ? { ...prev, [kind]: null } : prev));
+          try {
+            await loadResources({ throwOnError: true });
+          } catch {
+            toast.push({
+              tone: "warn",
+              title: t("hand.market.uninstallRefreshWarnTitle", "已卸载，但本地列表刷新失败"),
+              text: t("hand.market.uninstallRefreshWarnText", "「{id}」已删除，请手动刷新本地列表查看最新状态。", { id: target.id }),
+            });
+          }
+        }}
+        renderPostInstallActions={(pkg) => (
+          <>
+            {pkg.targets
+              .filter((target) => target.kind === kind)
+              .map((target) => (
+                <Button
+                  key={`hand-local-${target.kind}-${target.id}`}
+                  size="small"
+                  variant="primary"
+                  onClick={() => handleJumpResource({ kind, id: target.id })}
+                >
+                  {t("hand.market.viewLocalBtn", "前往 AI之手 查看")}
+                </Button>
+              ))}
+            {surface !== "standalone" && (
+              <Button
+                size="small"
+                variant="quiet"
+                onClick={() => {
+                  void bridge?.invoke("shell.navigate", { pageId: "written-chat", section: "chat" }).catch(() => undefined);
+                }}
+              >
+                {t("hand.market.goChat", "去对话中使用")}
+              </Button>
+            )}
+          </>
+        )}
+      />
+    </div>
+  );
+
   const tabs: PaperTabItem[] = [
     {
       id: "skill",
       label: t("hand.tab.skill", "Skill"),
       icon: <svg className="icon" aria-hidden="true"><use href="#i-book" /></svg>,
-      content: (
-        <ResourceTabView
-          {...sharedCatalogProps}
-          kind="skill"
-          active={tab === "skill"}
-          selectedId={selectedByKind.skill}
-          createRequestSeq={createRequestByKind.skill}
-          discardSignal={discardSignalByKind.skill}
-          onSelectId={(id) => setKindSelection("skill", id)}
-        />
-      ),
+      content:
+        marketOpenKind === "skill" ? (
+          renderCategoryMarket("skill")
+        ) : (
+          <ResourceTabView
+            {...sharedCatalogProps}
+            kind="skill"
+            active={tab === "skill"}
+            selectedId={selectedByKind.skill}
+            createRequestSeq={createRequestByKind.skill}
+            discardSignal={discardSignalByKind.skill}
+            onOpenMarket={() => setMarketOpenKind("skill")}
+            onSelectId={(id) => setKindSelection("skill", id)}
+          />
+        ),
     },
     {
       id: "mcp",
       label: t("hand.tab.mcp", "MCP"),
       icon: <svg className="icon" aria-hidden="true"><use href="#i-plug" /></svg>,
-      content: (
-        <ResourceTabView
-          {...sharedCatalogProps}
-          kind="mcp"
-          active={tab === "mcp"}
-          selectedId={selectedByKind.mcp}
-          mcpSecretsResetTick={mcpSecretsResetTick}
-          createRequestSeq={createRequestByKind.mcp}
-          discardSignal={discardSignalByKind.mcp}
-          onSelectId={(id) => setKindSelection("mcp", id)}
-        />
-      ),
+      content:
+        marketOpenKind === "mcp" ? (
+          renderCategoryMarket("mcp")
+        ) : (
+          <ResourceTabView
+            {...sharedCatalogProps}
+            kind="mcp"
+            active={tab === "mcp"}
+            selectedId={selectedByKind.mcp}
+            mcpSecretsResetTick={mcpSecretsResetTick}
+            createRequestSeq={createRequestByKind.mcp}
+            discardSignal={discardSignalByKind.mcp}
+            onOpenMarket={() => setMarketOpenKind("mcp")}
+            onSelectId={(id) => setKindSelection("mcp", id)}
+          />
+        ),
     },
     {
       id: "combinations",
@@ -485,87 +577,6 @@ function HandAppInner() {
       label: t("hand.tab.consumers", "使用方"),
       icon: <svg className="icon" aria-hidden="true"><use href="#i-users" /></svg>,
       content: <ConsumersView refreshTick={consumersRefreshTick} />,
-    },
-    {
-      id: "market",
-      label: t("hand.tab.market", "市场"),
-      icon: <svg className="icon" aria-hidden="true"><use href="#i-store" /></svg>,
-      content: (
-        <div className="hand-market-source">
-          <MarketPanel
-            bookmark="hand"
-            active={tab === "market"}
-            onInstalled={async result => {
-              if (!bridge) throw new Error(t("hand.market.bridgeMissing", "无法连接 AI之手。"));
-              if (!result.target.targets.length) throw new Error(t("hand.market.noLocalTargets", "采用回执中没有本机资源。"));
-              for (const target of result.target.targets) {
-                if (target.kind !== "skill" && target.kind !== "mcp") throw new Error(t("hand.market.unexpectedTarget", "采用回执未返回 Skill 或 MCP。"));
-                const collection = target.kind === "skill" ? "tool-manager.skills" : "tool-manager.mcp";
-                const detail = await bridge.invoke<{ item: CatalogItem }>("tooling.items.get", { collection, id: target.id });
-                if (detail.item.id !== target.id) throw new Error(t("hand.market.targetMismatch", "本机资源与采用回执不符。"));
-              }
-              try {
-                await loadResources({ throwOnError: true });
-              } catch {
-                toast.push({
-                  tone: "warn",
-                  title: t("hand.market.installRefreshWarnTitle", "已安装，但本地列表刷新失败"),
-                  text: t("hand.market.installRefreshWarnText", "资源已写入本机，请手动刷新本地列表查看最新状态。"),
-                });
-              }
-            }}
-            onViewLocal={target => {
-              if (target.kind === "skill" || target.kind === "mcp") handleJumpResource({ kind: target.kind, id: target.id });
-            }}
-            onUninstallLocal={async target => {
-              if (!bridge) throw new Error(t("hand.market.bridgeMissing", "无法连接 AI之手。"));
-              if (target.kind === "skill") {
-                await bridge.invoke("ui.skills.delete", { id: target.id });
-              } else if (target.kind === "mcp") {
-                await bridge.invoke("ui.mcp.delete", { id: target.id });
-              } else {
-                throw new Error(t("hand.market.unexpectedTarget", "仅支持卸载 Skill 或 MCP。"));
-              }
-              try {
-                await loadResources({ throwOnError: true });
-              } catch {
-                toast.push({
-                  tone: "warn",
-                  title: t("hand.market.uninstallRefreshWarnTitle", "已卸载，但本地列表刷新失败"),
-                  text: t("hand.market.uninstallRefreshWarnText", "「{id}」已删除，请手动刷新本地列表查看最新状态。", { id: target.id }),
-                });
-              }
-            }}
-            renderPostInstallActions={(pkg) => (
-              <>
-                {pkg.targets
-                  .filter((target) => target.kind === "skill" || target.kind === "mcp")
-                  .map((target) => (
-                    <Button
-                      key={`hand-local-${target.kind}-${target.id}`}
-                      size="small"
-                      variant="primary"
-                      onClick={() => handleJumpResource({ kind: target.kind as "skill" | "mcp", id: target.id })}
-                    >
-                      {t("hand.market.viewLocalBtn", "前往 AI之手 查看")}
-                    </Button>
-                  ))}
-                {surface !== "standalone" && (
-                  <Button
-                    size="small"
-                    variant="quiet"
-                    onClick={() => {
-                      void bridge?.invoke("shell.navigate", { pageId: "written-chat", section: "chat" }).catch(() => undefined);
-                    }}
-                  >
-                    {t("hand.market.goChat", "去对话中使用")}
-                  </Button>
-                )}
-              </>
-            )}
-          />
-        </div>
-      ),
     },
     {
       id: "identities",
@@ -653,7 +664,12 @@ function HandAppInner() {
         ),
         status: hasMarketAsset ? "ready" : "pending",
         actionLabel: t("hand.guide.s.marketAction", "前往市场"),
-        onAction: () => handleTabChange("market"),
+        onAction: () => {
+          guardCurrentTabDirty(() => {
+            setTab("skill");
+            setMarketOpenKind("skill");
+          });
+        },
       },
       {
         id: "combo",
@@ -667,7 +683,7 @@ function HandAppInner() {
         onAction: () => triggerCreate("combination"),
       },
     ],
-    [bridge, combinations.length, handleTabChange, hasMarketAsset, hasNativeAsset, locale, surface, triggerCreate],
+    [bridge, combinations.length, guardCurrentTabDirty, handleTabChange, hasMarketAsset, hasNativeAsset, locale, surface, triggerCreate],
   );
 
   const guideBand = guide.open ? (

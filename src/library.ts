@@ -42,7 +42,7 @@ import {
   type ResolveResult,
   type ToolRef,
 } from "./contract.js";
-import { putMarketSkill, putSkillEdits, readMarketSkillFiles, skillMarketExclusions, type MarketSkillFiles } from "./skill-files.js";
+import { putMarketSkill, putSkillEdits, readMarketSkillFiles, removeMarketSkill, skillMarketExclusions, type MarketSkillFiles } from "./skill-files.js";
 import { UserTagsClient } from "./user-tags-client.js";
 
 const kinds = {
@@ -659,7 +659,7 @@ export class OpenLibrary {
     return { revision: configDigest(saved.document), secretKeys: secretKeys(mcpBindings(saved.config)) };
   }
 
-  async remove(kind: Tool["kind"], value: unknown) {
+  async remove(kind: Tool["kind"], value: unknown, { archiveSkill = false } = {}) {
     const id = checkId(value);
     let managed = false;
     if (kind === "skill" || kind === "mcp") {
@@ -676,7 +676,7 @@ export class OpenLibrary {
       ? (await this.host.callCapability<{ removed: boolean }>("hikoo.core", "harnesses.unlinkNativeAsset", { kind, id }, { pluginId: "vortex.core" })).removed
       : kind === "mcp"
         ? await this.host.callCapability<boolean>("hikoo.core", "mcp.remove", { mcpId: id }, { pluginId: "vortex.core" })
-        : await removeResource(this.home, kind, id);
+        : await (kind === "skill" && archiveSkill ? removeMarketSkill(this.home, id) : removeResource(this.home, kind, id));
     if (removed) await this.userTags.remove(kind, id).catch(() => undefined);
     return removed;
   }

@@ -1,7 +1,8 @@
-import { chmod, copyFile, cp, mkdir, mkdtemp, readFile, readdir, realpath, rm, stat, writeFile } from "node:fs/promises";
+import { randomUUID } from "node:crypto";
+import { chmod, copyFile, cp, lstat, mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
 import { dirname, join, relative, sep } from "node:path";
-import { invalidArgument } from "@hikoo-core/ai-law-contracts";
-import { marketPathParts, putSkill, SKILL_FRONTMATTER_MAX_ALIASES, splitFrontmatter, type Document, type Skill } from "@hikoo-core/ai-scroll-spec";
+import { failedPrecondition, invalidArgument } from "@hikoo-core/ai-law-contracts";
+import { marketPathParts, putSkill, readResource, removeResource, SKILL_FRONTMATTER_MAX_ALIASES, splitFrontmatter, type Document, type Skill } from "@hikoo-core/ai-scroll-spec";
 import { isPathWithin } from "@hikoo-core/ai-tide-core";
 
 const excluded = new Set([".git", ".DS_Store", "node_modules", "__pycache__"]);
@@ -79,6 +80,25 @@ export async function putMarketSkill(home: string, id: string, files: MarketSkil
   }
   return putSkill(home, id, { files: decoded }, metadata, current !== undefined,
     current && (stage => preserveLocalSkillFiles(current.root, stage)));
+}
+
+export async function removeMarketSkill(home: string, id: string) {
+  const source = join(home, "skills", id);
+  const entry = await lstat(source).catch((error: NodeJS.ErrnoException) => {
+    if (error.code !== "ENOENT") throw error;
+  });
+  if (!entry?.isDirectory()) return removeResource(home, "skill", id);
+  await readResource(home, "skill", id);
+
+  const archive = join(home, "skills-archived");
+  try {
+    await mkdir(archive, { recursive: true, mode: 0o700 });
+    if (!(await lstat(archive)).isDirectory()) throw new Error("Expected a local Skill archive directory.");
+    await rename(source, join(archive, id + "-" + randomUUID()));
+  } catch {
+    throw failedPrecondition("无法归档 Skill 本地文件，卸载已取消。", { id });
+  }
+  return true;
 }
 
 export async function putSkillEdits(

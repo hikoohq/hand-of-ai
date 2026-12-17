@@ -1,4 +1,4 @@
-import { invalidArgument, isVortexError, registerErrorRefs, type BuiltinMcpListResult, type PluginModule } from "@hikoo-core/ai-law-contracts";
+import { invalidArgument, isVortexError, MARKET_CAPABILITY, registerErrorRefs, type BuiltinMcpListResult, type PluginModule, type RpcHandler } from "@hikoo-core/ai-law-contracts";
 import { resolveHikooHome } from "@hikoo-core/ai-scroll-spec";
 import { nonEmptyStringSchema, hikooIdSchema, z } from "@hikoo-core/ai-tide-core";
 import { definePlugin, rpcMethod } from "@hikoo-core/ai-tide-core/plugin";
@@ -42,7 +42,7 @@ const idVersionSchema = z.object({
 
 const idOnlySchema = z.object({ id: hikooIdSchema });
 const marketExportAccess = { kind: "plugin", allowPrivileges: ["market", "evaluation"] } as const;
-const marketApplyAccess = { kind: "plugin", allowPrivileges: ["market"] } as const;
+const marketWriteAccess = { kind: "plugin", allowPrivileges: ["market"] } as const;
 const marketId = z.strictObject({ id: hikooIdSchema });
 const marketRevision = marketId.extend({ expectedRevision: z.string().regex(/^[0-9a-f]{64}$/).nullable() });
 const marketSkillApply = marketRevision.extend({
@@ -120,7 +120,7 @@ export function createHandOfAiPlugin(): PluginModule {
     const callCore = <T = unknown>(method: string, params: Record<string, unknown>) =>
       context.host.callCapability<T>("hikoo.core", method, params, { pluginId: "vortex.core" });
 
-    return {
+    const instance = {
       methods: kit.rpc({
         "tooling.items.list": rpcMethod({
           access: "public",
@@ -310,16 +310,33 @@ export function createHandOfAiPlugin(): PluginModule {
           access: marketExportAccess, serialize: true, input: marketId, handler: ({ id }) => lib.marketExportSkill(id),
         }),
         "market.skills.apply": rpcMethod({
-          access: marketApplyAccess, serialize: true, input: marketSkillApply, handler: p => lib.marketApplySkill(p),
+          access: marketWriteAccess, serialize: true, input: marketSkillApply, handler: p => lib.marketApplySkill(p),
+        }),
+        "market.skills.delete": rpcMethod({
+          access: marketWriteAccess, serialize: true, input: marketId, handler: ({ id }) => lib.remove("skill", id, { archiveSkill: true }),
         }),
         "market.mcps.export": rpcMethod({
           access: marketExportAccess, input: marketId, handler: ({ id }) => lib.marketExportMcp(id),
         }),
         "market.mcps.apply": rpcMethod({
-          access: marketApplyAccess, serialize: true, input: marketMcpApply, handler: p => lib.marketApplyMcp(p),
+          access: marketWriteAccess, serialize: true, input: marketMcpApply, handler: p => lib.marketApplyMcp(p),
+        }),
+        "market.mcp.delete": rpcMethod({
+          access: marketWriteAccess, serialize: true, input: marketId, handler: ({ id }) => lib.remove("mcp", id),
         }),
       }),
     };
+    // Market may be waiting for a Tooling write while we wait for its receipt queue.
+    const forgetAfterDelete = (remove: RpcHandler, type: "skill" | "mcp"): RpcHandler => async (params, caller) => {
+      const removed = await remove(params, caller);
+      if (removed) {
+        await context.host.callCapability(MARKET_CAPABILITY, "market.adopted.forget", { type, localId: params.id }).catch(() => undefined);
+      }
+      return removed;
+    };
+    instance.methods["ui.skills.delete"] = forgetAfterDelete(instance.methods["ui.skills.delete"], "skill");
+    instance.methods["ui.mcp.delete"] = forgetAfterDelete(instance.methods["ui.mcp.delete"], "mcp");
+    return instance;
   });
 }
 

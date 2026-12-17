@@ -1,10 +1,10 @@
 import { test, type TestContext } from "node:test";
 import { strict as assert } from "node:assert";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { lstat, mkdir, mkdtemp, readdir, readFile, rm, symlink, unlink, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
-import { failedPrecondition, unavailable, type BuiltinMcpListResult, type UserTagKind, type UserTagsStoreFile } from "@hikoo-core/ai-law-contracts";
-import { harnessNativeLinksPath, resolveResourceUserTags, userTagKey, writeGroup, writeResource, writeWorkspaceFile, type Selection } from "@hikoo-core/ai-scroll-spec";
+import { failedPrecondition, MARKET_CAPABILITY, unavailable, type BuiltinMcpListResult, type UserTagKind, type UserTagsStoreFile } from "@hikoo-core/ai-law-contracts";
+import { harnessNativeLinksPath, removeResource, resolveResourceUserTags, userTagKey, writeGroup, writeResource, writeWorkspaceFile, type Selection } from "@hikoo-core/ai-scroll-spec";
 import { usesTool } from "./consumers.js";
 import { OpenLibrary } from "./library.js";
 import { COLLECTIONS, PLUGIN_ID, type ConsumerFindResult,
@@ -17,7 +17,8 @@ const member = { callerKind: "member" as const, callerId: "agent" };
 type Params = Record<string, unknown>;
 type CoreCall = { method: string; params: Params };
 
-async function setup(t: TestContext, core: (call: CoreCall, home: string) => unknown = () => true) {
+async function setup(t: TestContext, core: (call: CoreCall, home: string) => unknown = () => true,
+  forgetMarket: (params: Params) => unknown = () => undefined) {
   const home = await mkdtemp(join(tmpdir(), "hand-test-"));
   t.after(() => rm(home, { recursive: true, force: true }));
   const calls: CoreCall[] = [], tagWrites: CoreCall[] = [];
@@ -28,6 +29,7 @@ async function setup(t: TestContext, core: (call: CoreCall, home: string) => unk
     logger: { debug() {}, info() {}, warn() {}, error() {} },
     host: {
       async callCapability<T>(capability: string, method: string, params: Params = {}, options?: { pluginId?: string }) {
+        if (capability === MARKET_CAPABILITY && method === "market.adopted.forget") return await forgetMarket(params) as T;
         assert.deepEqual(
           [capability, options?.pluginId],
           ["hikoo.core", "vortex.core"],
@@ -98,6 +100,44 @@ test("Skills, MCPs and combinations support CRUD, tags and resolution", async (t
   assert.deepEqual(tagWrites.at(-1), { method: "tags.remove", params: { kind: "mcp", id: mcp.id } });
   assert.deepEqual(calls, [{ method: "harnesses.unlinkNativeAsset", params: { kind: "mcp", id: mcp.id } }]);
 });
+
+test("tool deletion separates Market requests from best-effort native receipt cleanup", { timeout: 5000 }, async t => {
+  const receipts: Params[] = [];
+  let onForget: (() => Promise<unknown>) | undefined;
+  const { home, methods, ui, list } = await setup(t, ({ method, params }, dir) =>
+    method === "mcp.remove" ? removeResource(dir, "mcp", String(params.mcpId)) : true, async params => {
+    receipts.push(params);
+    await onForget?.();
+    throw unavailable("Market receipt cleanup failed.");
+  });
+  const market = { callerKind: "plugin" as const, callerId: "hikoo.market", callerPrivileges: ["market"] as const };
+  const skill = { id: "review-skill" }, mcp = { id: "notes-mcp" };
+  const seedSkill = ({ id }: { id: string }) => ui("skills.import", { targetId: id, name: id, content: "# Review" });
+  const seedMcp = () => writeResource(home, "mcp", mcp.id, { type: "stdio", command: "fixture" });
+  await seedSkill(skill);
+  await seedMcp();
+  await assert.rejects(async () => methods["market.skills.delete"](skill, ownUi), { code: "FORBIDDEN" });
+  await assert.rejects(async () => methods["market.mcp.delete"](mcp, externalPlugin), { code: "FORBIDDEN" });
+  assert.equal(await methods["market.skills.delete"](skill, market), true);
+  assert.equal(await methods["market.mcp.delete"](mcp, market), true);
+  assert.deepEqual(receipts, []);
+  assert.deepEqual((await list(COLLECTIONS.SKILLS)).items, []);
+  assert.deepEqual((await list(COLLECTIONS.MCP)).items, []);
+  assert.equal(await ui("skills.delete", skill), false);
+  assert.deepEqual(receipts, []);
+
+  await seedSkill(skill);
+  await seedMcp();
+  // Market can make a serialized call back to Tooling while the native delete awaits its receipt.
+  onForget = async () => methods["market.mcp.delete"](mcp, market);
+  assert.equal(await ui("skills.delete", skill), true);
+  assert.deepEqual((await list(COLLECTIONS.MCP)).items, []);
+  onForget = undefined;
+  await seedMcp();
+  assert.equal(await ui("mcp.delete", mcp), true);
+  assert.deepEqual(receipts, [{ type: "skill", localId: skill.id }, { type: "mcp", localId: mcp.id }]);
+});
+
 test("MCP credentials stay in Vault and obsolete keys are deleted", async (t) => {
   const id = "test-mcp", value = "vault-only-fixture";
   const vaultError = unavailable("Vault write failed.");
@@ -232,6 +272,45 @@ test("Market Skill updates preserve nested private sidecars", async t => {
   await methods["market.skills.apply"]({ id, document, expectedRevision: revision, metadata: { name: "Updated" } }, market);
   assert.equal(await readFile(join(home, "skills", id, sidecar), "utf8"), local);
 });
+
+test("Market Skill uninstall archives private files and retains the active Skill when archiving fails", async t => {
+  const { home, methods, ui } = await setup(t);
+  const id = "review", market = { callerKind: "plugin", callerId: "hikoo.market", callerPrivileges: ["market"] } as const;
+  const archive = join(home, "skills-archived"), active = join(home, "skills", id);
+  const file = { contentBase64: Buffer.from("---\nname: Review\ndescription: Review notes\n---\n").toString("base64"), mode: "100644" };
+  const install = async () => methods["market.skills.apply"]({ id, expectedRevision: null, document: { files: { "SKILL.md": file } } }, market);
+  const uninstall = async () => methods["market.skills.delete"]({ id }, market);
+  const sidecar = "references/.hikoo-skill.json", note = '{"note":"local"}';
+  await install();
+  await mkdir(join(active, "references"));
+  await writeFile(join(active, sidecar), note);
+  await writeFile(join(active, ".env.local"), "setting=local");
+  await ui("skills.save", { id, userTags: ["local"] });
+
+  await writeFile(archive, "Archive path unavailable");
+  await assert.rejects(uninstall(), { code: "FAILED_PRECONDITION" });
+  assert.equal(await readFile(join(active, sidecar), "utf8"), note);
+  assert.deepEqual((await ui<{ userTags: string[] }>("skills.get", { id })).userTags, ["local"]);
+  await unlink(archive);
+
+  assert.equal(await uninstall(), true);
+  await assert.rejects(lstat(active), { code: "ENOENT" });
+  const entry = (await readdir(archive)).find(name => name.startsWith(id + "-"));
+  assert.ok(entry);
+  const saved = join(archive, entry);
+  assert.equal(await readFile(join(saved, sidecar), "utf8"), note);
+  assert.equal(await readFile(join(saved, ".env.local"), "utf8"), "setting=local");
+  await install();
+  await assert.rejects(lstat(join(active, sidecar)), { code: "ENOENT" });
+  assert.equal(await readFile(join(saved, sidecar), "utf8"), note);
+
+  const linked = join(home, "skills", "linked");
+  await symlink(saved, linked, "junction");
+  assert.equal(await methods["market.skills.delete"]({ id: "linked" }, market), true);
+  await assert.rejects(lstat(linked), { code: "ENOENT" });
+  assert.equal(await readFile(join(saved, sidecar), "utf8"), note);
+});
+
 test("Consumers include enabled local seats and expand combinations", async (t) => {
   const leaf = { kind: "skill", id: "read" } as const, ref = { collection: COLLECTIONS.SKILLS, id: leaf.id };
   const combo = { kind: "combination", id: "kit" } as const, comboRef = { collection: COLLECTIONS.COMBINATIONS, id: combo.id };

@@ -130,6 +130,7 @@ export interface ResourceTabViewProps {
   }) => Promise<void>;
   onMcpSaved?: () => void;
   onDirtyChange: (kind: ResourceKind, dirty: boolean, label: string) => void;
+  onOpenMarket?: () => void;
   onOpenPublish?: (kind: "skill" | "mcp", id: string) => void;
   onRequestConfirm: (req: ConfirmRequest) => void;
   onLaunchCombo?: (combo: { id: string; name: string }) => void;
@@ -158,6 +159,7 @@ export function ResourceTabView({
   onReloadResources,
   onMcpSaved,
   onDirtyChange,
+  onOpenMarket,
   onOpenPublish,
   onRequestConfirm,
   onLaunchCombo,
@@ -839,9 +841,16 @@ export function ResourceTabView({
           title={meta.emptyTitle}
           text={meta.emptyText}
           actions={
-            <Button size="small" variant="primary" onClick={openCreatePane}>
-              {meta.createLabel}
-            </Button>
+            <>
+              <Button size="small" variant="primary" onClick={openCreatePane}>
+                {meta.createLabel}
+              </Button>
+              {onOpenMarket && (
+                <Button size="small" data-action={`open-${kind}-market`} onClick={() => guardUnsavedThen(onOpenMarket)}>
+                  {t("hand.market.installFromMarket", "从市场安装")}
+                </Button>
+              )}
+            </>
           }
         />
       </div>
@@ -887,6 +896,11 @@ export function ResourceTabView({
                 >
                   <svg className="icon" aria-hidden="true"><use href="#i-refresh" /></svg>
                 </Button>
+                {onOpenMarket && (
+                  <Button size="small" data-action={`open-${kind}-market`} onClick={() => guardUnsavedThen(onOpenMarket)}>
+                    {t("hand.market.installFromMarket", "从市场安装")}
+                  </Button>
+                )}
                 <Button size="small" variant="primary" data-action={`create-${kind}`} onClick={openCreatePane}>
                   {meta.createLabel}
                 </Button>
@@ -979,6 +993,13 @@ export function ResourceTabView({
                           center
                           title={t("hand.status.emptyNone", "暂无 {title}", { title: meta.title })}
                           text={t("hand.status.emptyNoneText", "点击上方「{action}」添加第一项资源。", { action: meta.createLabel })}
+                          actions={
+                            onOpenMarket ? (
+                              <Button size="small" data-action={`open-${kind}-market`} onClick={() => guardUnsavedThen(onOpenMarket)}>
+                                {t("hand.market.installFromMarket", "从市场安装")}
+                              </Button>
+                            ) : undefined
+                          }
                         />
                       )
                     }
