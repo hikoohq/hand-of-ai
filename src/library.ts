@@ -2,7 +2,9 @@ import { randomUUID } from "node:crypto";
 import { realpath, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, isAbsolute, join } from "node:path";
-import { conflict, failedPrecondition, invalidArgument, isVortexError, MARKET_MARKER, type PluginHostBridge, type PluginLogger } from "@hikoo-core/ai-law-contracts";
+import { conflict, failedPrecondition, invalidArgument, isVortexError, MARKET_MARKER, notFound,
+  type InlineToolDetail, type InlineToolGetInput, type InlineToolSaveInput, type InlineToolSaveResult,
+  type PluginHostBridge, type PluginLogger } from "@hikoo-core/ai-law-contracts";
 import {
   checkId,
   configDigest,
@@ -134,6 +136,13 @@ function mcpBindings(config: Mcp["config"]) {
 }
 function secretKeys(record: Record<string, Binding>) {
   return Object.entries(record).flatMap(([key, value]) => typeof value === "string" ? [] : [key]);
+}
+function optionalDescription(value: unknown) {
+  return typeof value === "string" ? value.trim() || undefined : undefined;
+}
+function missingTool(error: unknown): never {
+  if ((error as NodeJS.ErrnoException)?.code === "ENOENT") throw notFound("Tool not found.");
+  throw error;
 }
 function normalizeMcpCwd(value: unknown): string | undefined {
   if (value === undefined || value === null) return undefined;
@@ -320,6 +329,44 @@ export class OpenLibrary {
     const s = string(path, "path");
     return inspectSkill(s, toId(undefined, basename(s)));
   }
+  async getInlineTool({ kind, id }: InlineToolGetInput): Promise<InlineToolDetail> {
+    if (kind === "skill") {
+      const { name, description, targetId, digest, entryFile, content, userTags, warnings, harnessSource } =
+        await this.getSkill({ id }).catch(missingTool);
+      return { kind, id, name, description, targetId, digest, entryFile, content, userTags, warnings, harnessSource, readOnly: Boolean(harnessSource) };
+    }
+    if (kind === "mcp") {
+      const detail = await this.getMcp({ id }).catch(missingTool);
+      const { name, description, targetId, digest, transport, env, headers, userTags, harnessSource } = detail;
+      const connection = "command" in detail ? { command: detail.command, args: detail.args, cwd: detail.cwd } : { url: detail.url };
+      return {
+        kind, id, name, description, targetId, digest, transport, ...connection, userTags, harnessSource,
+        env: env.map(({ hint: _hint, ...binding }) => binding),
+        headers: headers.map(({ hint: _hint, ...binding }) => binding),
+        readOnly: Boolean(harnessSource),
+      };
+    }
+    const { name, description, revision, items, userTags } = await this.getCombination({ id }).catch(missingTool);
+    return { kind, id, name, description, revision, userTags, readOnly: false,
+      items: items.map(({ collection, ...ref }) => ({ ...ref, kind: collection === COLLECTIONS.SKILLS ? "skill" : "mcp" })) };
+  }
+
+  async saveInlineTool(input: InlineToolSaveInput): Promise<InlineToolSaveResult> {
+    const { kind, id } = input;
+    if (kind === "skill") {
+      await this.saveSkill(input, true).catch(missingTool);
+    } else if (kind === "mcp") {
+      await this.saveMcp(input, true).catch(missingTool);
+    } else {
+      const items = input.items.map(({ kind: itemKind, ...ref }) => ({
+        ...ref, collection: itemKind === "skill" ? COLLECTIONS.SKILLS : COLLECTIONS.MCP,
+      }));
+      const { revision } = await this.saveCombination({ ...input, items }, true).catch(missingTool);
+      return { kind, id, revision };
+    }
+    return { kind, id };
+  }
+
   async getSkill(p: Document) {
     if (p.version) throw invalidArgument("Explicit version pinning is not supported in specVersion 1.");
     const r = (await readResource(this.home, "skill", checkId(p.id))) as Skill;
@@ -327,6 +374,7 @@ export class OpenLibrary {
     return {
       id: r.id,
       name: r.name,
+      description: r.description,
       targetId: r.targetId,
       digest: r.digest,
       ...marketFields(r, adopted),
@@ -346,6 +394,8 @@ export class OpenLibrary {
     };
     const requestedId = p.id ?? p.targetId;
     if (requestedId !== undefined) assertWritable(checkId(requestedId));
+    const prior = replace ? await readResource(this.home, "skill", checkId(p.id)) as Skill : undefined;
+    const description = optionalDescription(p.description);
     let source: { directory: string } | { files: Record<string, string> }, name: string;
     let imported: Skill | undefined;
     if (p.source === "directory") {
@@ -354,7 +404,7 @@ export class OpenLibrary {
       name = typeof p.name === "string" && p.name ? p.name : imported.name;
       source = { directory: dir };
     } else {
-      name = typeof p.name === "string" && p.name ? p.name : "skill";
+      name = typeof p.name === "string" && p.name ? p.name : prior?.name ?? "skill";
       let files = p.files as Record<string, string> | undefined;
       if (!files) {
         const rawContent = string(p.content, "SKILL.md");
@@ -365,7 +415,7 @@ export class OpenLibrary {
             : "---\nname: " +
               JSON.stringify(name) +
               "\ndescription: " +
-              JSON.stringify(p.description || name) +
+              JSON.stringify((p.description === undefined ? prior?.description : description) ?? name) +
               "\n---\n" +
               content,
         };
@@ -374,8 +424,7 @@ export class OpenLibrary {
     }
     const id = toId(requestedId, name);
     if (requestedId === undefined) assertWritable(id);
-    const prior = replace ? await readResource(this.home, "skill", checkId(p.id)) as Skill : undefined;
-    const targetId = p.targetId === undefined ? id : checkId(p.targetId);
+    const targetId = p.targetId === undefined ? prior?.targetId ?? id : checkId(p.targetId);
     let userTags = p.userTags === undefined ? undefined : normalizeUserTags(p.userTags);
     if (userTags === undefined && !prior) {
       if (imported) userTags = importedSkillTags(imported.document, await skillContent(imported));
@@ -390,6 +439,7 @@ export class OpenLibrary {
       ...privateTagFields,
       categories: prior?.document[MARKET_MARKER] ? prior.document.categories : undefined,
       ...(typeof p.name === "string" && p.name.trim() ? { name: p.name.trim() } : {}),
+      ...(p.description !== undefined ? { description } : {}),
       targetId,
     };
     const tags = userTags;
@@ -417,6 +467,7 @@ export class OpenLibrary {
     return {
       id: m.id,
       name: m.name,
+      description: m.description,
       targetId: m.targetId,
       digest: m.digest,
       ...marketFields(m, adopted),
@@ -445,12 +496,12 @@ export class OpenLibrary {
     }
     return { id };
   }
-  async saveMcp(p: Document & { clearSecretKeys?: string[] }) {
+  async saveMcp(p: Document & { clearSecretKeys?: string[] }, updateOnly = false) {
     const name = string(p.name, "name"),
       id = toId(p.id ?? p.targetId, name),
-      targetId = checkId(p.targetId ?? id),
       transport = p.transport;
     const { current, readOnlyNative } = await this.readToolState("mcp", id);
+    if (updateOnly && !current) throw notFound("Tool not found.");
     if (readOnlyNative)
       throw failedPrecondition("Harness 原生 MCP 为只读，请在来源引擎中编辑。", { code: "HARNESS_ASSET_READONLY" });
     if (!p.id && current) {
@@ -460,6 +511,7 @@ export class OpenLibrary {
       });
     }
     const prior = p.id ? current : undefined;
+    const targetId = checkId(p.targetId ?? prior?.targetId ?? id);
     const previous = prior?.config;
     const bindings = (input: unknown, old: Record<string, Binding>) =>
       input === undefined
@@ -514,6 +566,7 @@ export class OpenLibrary {
       ...privateTagFields,
       categories: prior?.document[MARKET_MARKER] ? prior.document.categories : undefined,
       name,
+      ...(p.description !== undefined ? { description: optionalDescription(p.description) } : {}),
       targetId,
     };
     const userTags = p.userTags === undefined ? undefined : normalizeUserTags(p.userTags);
@@ -523,6 +576,7 @@ export class OpenLibrary {
       throw error;
     }
     const deletedKeys = new Set([...prevSecretKeys.filter(key => !nextSecretKeys.has(key)), ...clearSecretKeys]);
+    const priorUserTags = prior && userTags !== undefined ? await this.userTags.get(prior) : undefined;
     await writeResource(this.home, "mcp", id, patch);
     try {
       if (userTags !== undefined) await this.userTags.set("mcp", id, userTags);
@@ -533,8 +587,14 @@ export class OpenLibrary {
         await this.callCore("mcp.secrets.set", { mcpId: id, key, value });
       }
     } catch (error) {
-      if (prior) await this.restoreDocument(prior);
-      else await this.rollbackCreate("mcp", id);
+      if (prior) {
+        await this.restoreDocument(prior);
+        if (priorUserTags !== undefined) {
+          await this.userTags.set("mcp", id, priorUserTags).catch(() => {
+            this.logger.warn("Could not restore MCP tags after a failed save.", { id });
+          });
+        }
+      } else await this.rollbackCreate("mcp", id);
       throw error;
     }
     return { id };
@@ -554,7 +614,7 @@ export class OpenLibrary {
     const resource = (await readResource(this.home, "combination", checkId(p.id))) as Combination;
     return combination(resource, await this.userTags.get(resource));
   }
-  async saveCombination(p: Document) {
+  async saveCombination(p: Document, preserveDescription = false) {
     const name = string(p.name, "name"),
       id = p.id ? checkId(p.id) : randomUUID();
     if (!Array.isArray(p.items)) throw invalidArgument("Expected combination items.");
@@ -569,7 +629,7 @@ export class OpenLibrary {
     }
     const patch = {
       name,
-      description: p.description,
+      description: preserveDescription && p.description === undefined ? prior?.description : optionalDescription(p.description),
       [MARKET_MARKER]: prior?.document[MARKET_MARKER],
       ...privateTagFields,
       categories: prior?.document[MARKET_MARKER] ? prior.document.categories : undefined,

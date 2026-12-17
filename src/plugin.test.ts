@@ -3,7 +3,8 @@ import { strict as assert } from "node:assert";
 import { lstat, mkdir, mkdtemp, readdir, readFile, rm, symlink, unlink, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
-import { failedPrecondition, MARKET_CAPABILITY, unavailable, type BuiltinMcpListResult, type UserTagKind, type UserTagsStoreFile } from "@hikoo-core/ai-law-contracts";
+import { failedPrecondition, MARKET_CAPABILITY, unavailable, type BuiltinMcpListResult, type InlineToolCombinationDetail,
+  type InlineToolMcpDetail, type InlineToolSkillDetail, type UserTagKind, type UserTagsStoreFile } from "@hikoo-core/ai-law-contracts";
 import { harnessNativeLinksPath, removeResource, resolveResourceUserTags, userTagKey, writeGroup, writeResource, writeWorkspaceFile, type Selection } from "@hikoo-core/ai-scroll-spec";
 import { usesTool } from "./consumers.js";
 import { OpenLibrary } from "./library.js";
@@ -12,6 +13,7 @@ import { COLLECTIONS, PLUGIN_ID, type ConsumerFindResult,
   type HarnessAssetSource, type ListResult, type ResolveResult } from "./contract.js";
 import { createHandOfAiPlugin } from "./plugin.js";
 const ownUi = { callerKind: "ui" as const, callerId: PLUGIN_ID };
+const coreCaller = { callerKind: "plugin" as const, callerId: "vortex.core" };
 const externalPlugin = { callerKind: "plugin" as const, callerId: "hikoo.other" };
 const member = { callerKind: "member" as const, callerId: "agent" };
 type Params = Record<string, unknown>;
@@ -96,9 +98,59 @@ test("Skills, MCPs and combinations support CRUD, tags and resolution", async (t
   await assert.rejects(() => ui("skills.update", { ...review, id: skill.id }), blocked);
   await assert.rejects(() => ui("skills.save", { id: skill.id, name: "Changed", userTags: [] }), blocked);
   await assert.rejects(() => ui("mcp.save", { ...config, id: mcp.id, clearSecretKeys: [], userTags: [] }), blocked);
+  for (const input of [{ kind: "skill", id: skill.id, content: review.content },
+    { kind: "mcp", id: mcp.id, name: config.name, transport: config.transport, command: config.command }]) {
+    const detail = await methods["core.tool.get"]({ kind: input.kind, id: input.id }, coreCaller) as { readOnly: boolean };
+    assert.equal(detail.readOnly, true);
+    await assert.rejects(async () => methods["core.tool.save"](input, coreCaller), blocked);
+  }
   assert.equal(await ui("mcp.delete", { id: mcp.id }), true);
   assert.deepEqual(tagWrites.at(-1), { method: "tags.remove", params: { kind: "mcp", id: mcp.id } });
   assert.deepEqual(calls, [{ method: "harnesses.unlinkNativeAsset", params: { kind: "mcp", id: mcp.id } }]);
+});
+
+test("inline tooling accepts only Core, updates existing Skill and combination, and checks revision", async t => {
+  const { ui, methods } = await setup(t);
+  const get = async <T>(params: Params) => await methods["core.tool.get"](params, coreCaller) as T;
+  const save = async (params: Params) => methods["core.tool.save"](params, coreCaller);
+  const skill = { kind: "skill", id: "review-v2" };
+  const content = "---\nname: Review\ndescription: From frontmatter\n---\n# Review";
+  const skillEdit = { ...skill, content };
+  const forbidden = { code: "FORBIDDEN" };
+  for (const caller of [ownUi, externalPlugin, member, { callerKind: "host" as const, callerId: "host" }]) {
+    await assert.rejects(async () => methods["core.tool.get"](skill, caller), forbidden);
+    await assert.rejects(async () => methods["core.tool.save"](skillEdit, caller), forbidden);
+  }
+  const mcpEdit = { kind: "mcp", id: "missing-mcp", name: "Missing", transport: "stdio", command: "fixture" };
+  const comboEdit = { kind: "combination", id: "missing-combination", name: "Kit", items: [skill] };
+  for (const input of [skillEdit, mcpEdit, { ...comboEdit, expectedRevision: "stale" }]) {
+    await assert.rejects(() => save(input), { code: "NOT_FOUND" });
+    await assert.rejects(() => get({ kind: input.kind, id: input.id }), { code: "NOT_FOUND" });
+  }
+
+  await ui("skills.import", { id: skill.id, targetId: "review", content, description: "  Local description  " });
+  assert.deepEqual(await save({ ...skillEdit, content: content + "\nUpdated" }), skill);
+  const edited = await get<InlineToolSkillDetail>(skill);
+  assert.equal(edited.targetId, "review");
+  assert.equal(edited.description, "Local description");
+  assert.ok(edited.content.endsWith("Updated"));
+  await save({ ...skillEdit, description: "  " });
+  assert.equal((await get<InlineToolSkillDetail>(skill)).description, "From frontmatter");
+
+  const { id, revision } = await ui<{ id: string; revision: string }>("combinations.save", {
+    name: "Kit", description: "Existing combination", items: [{ collection: COLLECTIONS.SKILLS, id: skill.id, version: "old" }],
+  });
+  const input = { ...comboEdit, id };
+  const previous = await get<InlineToolCombinationDetail>({ kind: input.kind, id });
+  assert.deepEqual(previous.items, [{ ...skill, version: "old" }]);
+  await assert.rejects(() => save(input), { code: "INVALID_ARGUMENT" });
+  await assert.rejects(() => save({ ...input, expectedRevision: "stale" }), { code: "CONFLICT" });
+  const result = await save({ ...input, name: "Updated kit", expectedRevision: revision }) as { revision: string };
+  const updated = await get<InlineToolCombinationDetail>({ kind: input.kind, id });
+  assert.equal(updated.revision, result.revision);
+  assert.equal(updated.name, "Updated kit");
+  assert.equal(updated.description, "Existing combination");
+  assert.deepEqual(updated.items.map(({ kind, id, version }) => [kind, id, version]), [["skill", skill.id, undefined]]);
 });
 
 test("tool deletion separates Market requests from best-effort native receipt cleanup", { timeout: 5000 }, async t => {
@@ -143,7 +195,7 @@ test("MCP credentials stay in Vault and obsolete keys are deleted", async (t) =>
   const vaultError = unavailable("Vault write failed.");
   const vault = new Map<string, string>();
   let rejectNextWrite = false, rejectRemoval = false;
-  const { home, ui, list, calls, tagStore } = await setup(t, async ({ method, params }, home) => {
+  const { home, methods, ui, list, calls, tagStore } = await setup(t, async ({ method, params }, home) => {
     const key = String(params.key);
     if (method === "mcp.secrets.set") {
       const mcpId = String(params.mcpId);
@@ -170,7 +222,7 @@ test("MCP credentials stay in Vault and obsolete keys are deleted", async (t) =>
     await assert.rejects(() => ui("mcp.save", { ...config, id, ...bad }), { code: "INVALID_ARGUMENT", ...(pattern ? { message: pattern } : {}) });
   assert.equal(await readFile(file, "utf8"), before);
   document.env.REGION = "local";
-  const adopted = { ...document, "x-hikoo-market": true, categories: ["工程"] };
+  const adopted = { ...document, targetId: "shared-target", description: "Existing MCP", "x-hikoo-market": true, categories: ["工程"] };
   await writeFile(file, JSON.stringify(adopted));
   const [mcp] = (await list(COLLECTIONS.MCP, ["vault"])).items;
   const { transport, endpoint, bindingCount, secretCount } = Object.fromEntries(mcp.fields.map(({ id, value }) => [id, value]));
@@ -186,15 +238,27 @@ test("MCP credentials stay in Vault and obsolete keys are deleted", async (t) =>
   assert.deepEqual(calls.at(-1), { method: "mcp.secrets.status", params: { mcpId: id, keys: ["TOKEN", "OLD"] } });
   const draft = { ...config, id, name: "Updated", cwd: "  ", env: ["TOKEN", "NEW"], clearSecretKeys: ["TOKEN"],
     secretValues: { NEW: "replacement-secret" }, userTags: ["updated"] };
+  const getInline = async () => await methods["core.tool.get"]({ kind: "mcp", id }, coreCaller) as InlineToolMcpDetail;
+  const saveInline = async (params: Params) => methods["core.tool.save"]({ kind: "mcp", ...params }, coreCaller);
+  assert.deepEqual((await getInline()).env, [
+    { key: "TOKEN", secret: true, configured: true },
+    { key: "OLD", secret: true, configured: false },
+    { key: "REGION", secret: false, configured: true, publicValue: "local" },
+  ]);
   rejectNextWrite = true;
-  await assert.rejects(() => ui("mcp.save", draft), error => error === vaultError);
+  await assert.rejects(() => saveInline(draft), error => error === vaultError);
   assert.deepEqual(JSON.parse(await readFile(file, "utf8")), adopted);
+  assert.deepEqual(resolveResourceUserTags(tagStore, "mcp", id), ["vault"]);
   assert.equal(vault.size, 0);
-  await ui("mcp.save", draft);
+  assert.deepEqual(await saveInline(draft), { kind: "mcp", id });
   assert.equal(JSON.parse(await readFile(file, "utf8")).cwd, undefined);
-  const saved = await ui<{ env: { key: string; configured: boolean }[]; userTags: string[] }>("mcp.get", { id });
+  const saved = await getInline();
+  assert.equal(saved.targetId, "shared-target");
+  assert.equal(saved.description, "Existing MCP");
   assert.deepEqual([saved.env.filter(row => row.key !== "REGION").map(row => [row.key, row.configured]), saved.userTags],
     [[["TOKEN", false], ["NEW", true]], ["updated"]]);
+  await saveInline({ ...config, id, description: "  " });
+  assert.equal((await getInline()).description, undefined);
   await ui("mcp.save", { id, name: config.name, transport: "http", url: "https://example.invalid/mcp", cwd: "./ignored" });
   assert.deepEqual([...vault], []);
   assert.deepEqual((await ui<{ marketCategories: string[] }>("mcp.get", { id })).marketCategories, ["工程"]);

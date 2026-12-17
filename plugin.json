@@ -21,6 +21,8 @@
         "tooling.combinations.list",
         "tooling.combinations.get",
         "tooling.resolve",
+        "core.tool.get",
+        "core.tool.save",
         "tooling.consumers.targets",
         "tooling.consumers.layers",
         "tooling.consumers.find",

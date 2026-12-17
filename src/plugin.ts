@@ -1,4 +1,5 @@
-import { invalidArgument, isVortexError, MARKET_CAPABILITY, registerErrorRefs, type BuiltinMcpListResult, type PluginModule, type RpcHandler } from "@hikoo-core/ai-law-contracts";
+import { invalidArgument, isVortexError, MARKET_CAPABILITY, registerErrorRefs, type BuiltinMcpListResult, type PluginModule,
+  type RpcCallContext, type RpcHandler } from "@hikoo-core/ai-law-contracts";
 import { resolveHikooHome } from "@hikoo-core/ai-scroll-spec";
 import { nonEmptyStringSchema, hikooIdSchema, z } from "@hikoo-core/ai-tide-core";
 import { definePlugin, rpcMethod } from "@hikoo-core/ai-tide-core/plugin";
@@ -41,6 +42,7 @@ const idVersionSchema = z.object({
 });
 
 const idOnlySchema = z.object({ id: hikooIdSchema });
+const coreOnlyAccess = (caller?: RpcCallContext) => caller?.callerKind === "plugin" && caller.callerId === "vortex.core";
 const marketExportAccess = { kind: "plugin", allowPrivileges: ["market", "evaluation"] } as const;
 const marketWriteAccess = { kind: "plugin", allowPrivileges: ["market"] } as const;
 const marketId = z.strictObject({ id: hikooIdSchema });
@@ -85,6 +87,7 @@ const skillSaveSchema = z.object({
 const mcpSaveSchema = z.object({
   id: hikooIdSchema.optional(),
   name: nonEmptyStringSchema,
+  description: z.string().optional(),
   targetId: hikooIdSchema.optional(),
   userTags: userTagsSchema,
   transport: z.enum(["stdio", "http", "sse"]),
@@ -106,6 +109,18 @@ const comboSaveSchema = z.object({
   description: z.string().optional(),
   items: z.array(toolRefSchema),
 });
+
+const inlineToolGetSchema = idOnlySchema.extend({ kind: z.enum(["skill", "mcp", "combination"]) }).strict();
+const inlineToolSaveSchema = z.discriminatedUnion("kind", [
+  skillSaveSchema.pick({ name: true, description: true, userTags: true }).extend({
+    kind: z.literal("skill"), id: hikooIdSchema, content: nonEmptyStringSchema,
+  }).strict(),
+  mcpSaveSchema.omit({ targetId: true }).extend({ kind: z.literal("mcp"), id: hikooIdSchema }).strict(),
+  comboSaveSchema.extend({
+    kind: z.literal("combination"), id: hikooIdSchema, expectedRevision: nonEmptyStringSchema,
+    items: z.array(idVersionSchema.extend({ kind: z.enum(["skill", "mcp"]) }).strict()),
+  }).strict(),
+]);
 
 const tagsSaveSchema = z.object({
   collection: resourceCollectionSchema,
@@ -146,6 +161,18 @@ export function createHandOfAiPlugin(): PluginModule {
           access: "public",
           input: resolveSchema,
           handler: (p) => lib.resolve(p.layers as ResolveLayer[]),
+        }),
+        "core.tool.get": rpcMethod({
+          access: coreOnlyAccess,
+          serialize: true,
+          input: inlineToolGetSchema,
+          handler: (p) => lib.getInlineTool(p),
+        }),
+        "core.tool.save": rpcMethod({
+          access: coreOnlyAccess,
+          serialize: true,
+          input: inlineToolSaveSchema,
+          handler: (p) => lib.saveInlineTool(p),
         }),
         "tooling.consumers.targets": rpcMethod({
           access: "public",
