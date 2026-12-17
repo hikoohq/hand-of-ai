@@ -98,6 +98,7 @@ function HandAppInner() {
   const [combinations, setCombinations] = useState<CombinationRecord[]>([]);
   const [catalogErrors, setCatalogErrors] = useState<CatalogErrorEntry[]>([]);
   const [resourceError, setResourceError] = useState("");
+  const [resourcesLoading, setResourcesLoading] = useState(true);
   const [lastSync, setLastSync] = useState<Date | null>(null);
 
   const [selectedByKind, setSelectedByKind] = useState<Record<ResourceKind, string | null>>({
@@ -208,12 +209,16 @@ function HandAppInner() {
       canSelectNext?: () => boolean;
       throwOnError?: boolean;
     } = {}) => {
-      if (!bridge) return;
+      if (!bridge) {
+        setResourcesLoading(false);
+        return;
+      }
       if (options.nextSelected) {
         pendingSelectedRef.current = { selection: options.nextSelected, canSelect: options.canSelectNext };
       }
       const seq = ++resourceLoadSeqRef.current;
       setResourceError("");
+      if (!hasLoadedResourcesRef.current) setResourcesLoading(true);
       try {
         const [skillSettled, mcpSettled, comboSettled, builtinSettled] = await Promise.allSettled([
           fetchAllItems((m, p) => bridge.invoke(m, p), "tool-manager.skills"),
@@ -280,6 +285,8 @@ function HandAppInner() {
           setResourceError(message);
         }
         if (options.throwOnError) throw err;
+      } finally {
+        if (seq === resourceLoadSeqRef.current) setResourcesLoading(false);
       }
     },
     [bridge, toast],
@@ -421,6 +428,7 @@ function HandAppInner() {
     allTags,
     catalogErrors,
     resourceError,
+    resourcesLoading,
     lastSync,
     detailRefreshTick,
     harnessRefreshTick,

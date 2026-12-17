@@ -121,6 +121,24 @@
   overflow-wrap: anywhere;
 }
 
+.hand-copy-value-display {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 8px;
+  min-width: 0;
+}
+
+.hand-copy-value-name {
+  color: var(--sp-ink);
+  font-weight: 600;
+}
+
+.hand-copy-value-raw {
+  color: var(--sp-ink-3);
+  font-size: var(--sp-text-data-small);
+}
+
 .hand-target-id-row {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;

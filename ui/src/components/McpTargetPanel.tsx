@@ -2,6 +2,7 @@ import { useCallback, useEffect, useId, useRef, useState } from "react";
 import {
   Button,
   ConfigSectionCard,
+  EmptyState,
   FactList,
   Field,
   Notice,
@@ -227,7 +228,13 @@ export function McpTargetPanel({
         </StatusBadge>
       }
     >
-      {harnesses.length === 0 ? (
+      {!harnessesReady ? (
+        <EmptyState
+          inline
+          loading
+          loadingText={t("hand.target.loadingHarnesses", "正在读取本机引擎…")}
+        />
+      ) : harnesses.length === 0 ? (
         <Notice
           tone="warn"
           title={t("hand.target.noHarnessTitle", "尚未登记本机 AI 引擎")}

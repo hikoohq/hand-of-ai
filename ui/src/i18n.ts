@@ -234,6 +234,7 @@ const HAND_MESSAGES: MessageBundle = {
   "hand.target.noHarnessEmbedded": { "zh-CN": "执行目标签认与连接检查需要指定一个本机 AI 引擎，请前往「命途」扫描登记。", en: "Register a local AI engine in \"Path of AI\" before signing off or testing connectivity." },
   "hand.target.noHarnessStandalone": { "zh-CN": "执行目标签认与连接检查需要指定一个本机 AI 引擎，请切至右上角「本机引擎」标签页扫描登记。", en: "Register a local AI engine in the \"Local Engines\" tab before signing off or testing connectivity." },
   "hand.target.selectLabel": { "zh-CN": "目标本机 AI 引擎", en: "Target Local AI Engine" },
+  "hand.target.loadingHarnesses": { "zh-CN": "正在读取本机引擎…", en: "Loading local AI engines…" },
   "hand.target.unavailable": { "zh-CN": "不可用", en: "Unavailable" },
   "hand.target.reapprove": { "zh-CN": "重新签认目标", en: "Re-Approve Target" },
   "hand.target.approve": { "zh-CN": "签认当前目标", en: "Approve Target" },
@@ -363,6 +364,7 @@ const HAND_MESSAGES: MessageBundle = {
   "hand.consumers.emptyMatchTitle": { "zh-CN": "没有匹配的使用方", en: "No matching consumers" },
   "hand.consumers.emptyMatchText": { "zh-CN": "试试清空搜索词或调整类型、项目组与状态筛选。", en: "Try clearing the search term or adjusting kind, group, or status filters." },
   "hand.consumers.emptyTitle": { "zh-CN": "暂无已登记的使用方", en: "No registered consumers" },
+  "hand.consumers.loading": { "zh-CN": "正在读取使用方…", en: "Loading consumers…" },
   "hand.consumers.emptyText": { "zh-CN": "在「命途」创建身份或在「项目组」配置成员后，可在此查看实际生效的工具层级与冲突。", en: "Create identities in Path of AI or configure group members to inspect effective tool layers here." },
   "hand.consumers.detailEmptyTitle": { "zh-CN": "使用方视图", en: "Consumer Inspector" },
   "hand.consumers.detailEmptyText": { "zh-CN": "在「命途」或「项目组」挂载工具后，可在此查看每个身份或席位实际生效的工具层级与冲突诊断。", en: "Attach tools to identities or project groups to inspect effective layers and conflicts here." },
@@ -437,6 +439,8 @@ const HAND_MESSAGES: MessageBundle = {
   "hand.status.emptyMatchText": { "zh-CN": "试试清空搜索词或调整筛选条件。", en: "Try clearing search or adjusting filters." },
   "hand.status.emptyNone": { "zh-CN": "暂无 {title}", en: "No {title} yet" },
   "hand.status.emptyNoneText": { "zh-CN": "点击上方「{action}」添加第一项资源。", en: "Click \"{action}\" above to add your first item." },
+  "hand.status.loadingResources": { "zh-CN": "正在读取资源…", en: "Loading resources…" },
+  "hand.status.loadingDetail": { "zh-CN": "正在读取资源详情…", en: "Loading resource details…" },
 
   "hand.toast.createdTitle": { "zh-CN": "{kind}已创建", en: "{kind} Created" },
   "hand.toast.createdText": { "zh-CN": "「{title}」已保存并选中，可随时维护我的标签与配置。", en: "\"{title}\" saved and selected." },
@@ -534,6 +538,8 @@ const HAND_MESSAGES: MessageBundle = {
   "hand.combo.unavailableHint": { "zh-CN": "本机未安装，保存前可取消勾选移除", en: "Not installed locally; uncheck to remove on save" },
   "hand.combo.emptyFilter": { "zh-CN": "没有匹配的 Skill 或 MCP，试试清空筛选词。", en: "No matching Skills or MCP servers. Try clearing the filter." },
   "hand.combo.emptyTools": { "zh-CN": "暂无可选 Skill 或 MCP，请先导入 Skill 或登记 MCP。", en: "No Skills or MCP servers available yet. Import a Skill or register an MCP server first." },
+  "hand.combo.loadingTools": { "zh-CN": "正在读取工具库…", en: "Loading tool catalog…" },
+  "hand.combo.uninstalledTool": { "zh-CN": "未安装的工具", en: "Uninstalled tool" },
 
   // System Built-in Host MCP (read-only visualization)
   "hand.builtinMcp.sectionTitle": { "zh-CN": "系统内置 MCP", en: "System Built-in MCP" },

@@ -67,6 +67,7 @@ export function ConsumersView({
   const [targets, setTargets] = useState<ConsumerTarget[]>([]);
   const [complete, setComplete] = useState(true);
   const [listError, setListError] = useState<string | null>(null);
+  const [loading, setLoading] = useState(true);
   const [statusScope, setStatusScope] = useState<ConsumerStatusScope>("effective");
   const [showArchived, setShowArchived] = useState(false);
   const [filter, setFilter] = useState<FilterState>(() => ({ ...EMPTY_FILTER_STATE, sort: "issues" }));
@@ -168,8 +169,12 @@ export function ConsumersView({
   );
 
   const loadConsumers = useCallback(async () => {
-    if (!bridge) return;
+    if (!bridge) {
+      setLoading(false);
+      return;
+    }
     setListError(null);
+    if (!hasLoadedTargetsRef.current) setLoading(true);
     try {
       const res = await bridge.invoke<{ targets: ConsumerTarget[]; complete?: boolean }>(
         "tooling.consumers.targets",
@@ -194,11 +199,13 @@ export function ConsumersView({
       } else {
         setListError(message);
       }
+    } finally {
+      setLoading(false);
     }
   }, [bridge, loadLayers, toast]);
 
   useEffect(() => {
-    if (refreshTick > 0) void loadConsumers();
+    void loadConsumers();
   }, [loadConsumers, refreshTick]);
 
   const archivedCount = useMemo(() => targets.filter((item) => item.archived === true).length, [targets]);
@@ -434,6 +441,8 @@ export function ConsumersView({
           onModeChange={setDesktopMode}
           mobileView={mobileView}
           detailSwapKey={selectedRouteId ?? "empty"}
+          detailLoading={loading && targets.length === 0}
+          detailLoadingLabel={t("hand.consumers.loading", "正在读取使用方…")}
           listTitle={t("hand.consumers.title", "使用方")}
           listCount={visible.length === targets.length ? String(targets.length) : `${visible.length}/${targets.length}`}
           listActions={
@@ -521,6 +530,8 @@ export function ConsumersView({
                 )}
                 <WorkbenchList
                   items={visible}
+                  loading={loading}
+                  loadingLabel={t("hand.consumers.loading", "正在读取使用方…")}
                   getKey={(item) => item.routeId}
                   card={toCard}
                   selectedKey={selectedRouteId}
@@ -532,7 +543,13 @@ export function ConsumersView({
                       : void loadLayers(item.routeId)
                   }
                   empty={
-                    targets.length > 0 ? (
+                    loading ? (
+                      <EmptyState
+                        center
+                        loading
+                        loadingText={t("hand.consumers.loading", "正在读取使用方…")}
+                      />
+                    ) : targets.length > 0 ? (
                       <EmptyState
                         center
                         title={
@@ -585,7 +602,7 @@ export function ConsumersView({
             )
           }
           detail={
-            targets.length === 0 ? (
+            loading && targets.length === 0 ? null : targets.length === 0 ? (
               <div className="hand-empty-center">
                 <EmptyState
                   center

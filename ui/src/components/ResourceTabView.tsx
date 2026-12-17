@@ -113,6 +113,7 @@ export interface ResourceTabViewProps {
   allTags: string[];
   catalogErrors: CatalogErrorEntry[];
   resourceError: string;
+  resourcesLoading?: boolean;
   lastSync: Date | null;
   selectedId: string | null;
   detailRefreshTick: number;
@@ -146,6 +147,7 @@ export function ResourceTabView({
   allTags,
   catalogErrors,
   resourceError,
+  resourcesLoading = false,
   lastSync,
   selectedId,
   detailRefreshTick,
@@ -786,6 +788,7 @@ export function ResourceTabView({
           allTags={allTags}
           skills={skills}
           mcp={mcp}
+          resourcesLoading={resourcesLoading}
           exiting={createExiting}
           onBack={tier === "mobile" ? requestCancelCreate : undefined}
           onCancel={requestCancelCreate}
@@ -804,7 +807,13 @@ export function ResourceTabView({
           </div>
         );
       }
-      if (!activeDetail) return null;
+      if (!activeDetail) {
+        return resourcesLoading ? (
+          <div className="hand-empty-center">
+            <EmptyState center loading loadingText={t("hand.status.loadingDetail", "正在读取资源详情…")} />
+          </div>
+        ) : null;
+      }
       return (
         <ResourceDetail
           key={`${activeDetail.kind}:${activeDetail.data.id}:${discardSignal}`}
@@ -814,6 +823,7 @@ export function ResourceTabView({
           skills={skills}
           mcp={mcp}
           combinations={combinations}
+          resourcesLoading={resourcesLoading}
           allTags={allTags}
           harnessRefreshTick={harnessRefreshTick}
           mcpSecretsResetTick={mcpSecretsResetTick}
@@ -834,6 +844,13 @@ export function ResourceTabView({
       );
     }
 
+    if (resourcesLoading) {
+      return (
+        <div className="hand-empty-center">
+          <EmptyState center loading loadingText={t("hand.status.loadingResources", "正在读取资源…")} />
+        </div>
+      );
+    }
     return (
       <div className="hand-empty-center">
         <EmptyState
@@ -881,6 +898,8 @@ export function ResourceTabView({
             onModeChange={setDesktopMode}
             mobileView={mobileView}
             detailSwapKey={detailSwapKey}
+            detailLoading={resourcesLoading}
+            detailLoadingLabel={t("hand.status.loadingDetail", "正在读取资源详情…")}
             listTitle={meta.title}
             listCount={listCountLabel}
             listActions={
@@ -945,6 +964,8 @@ export function ResourceTabView({
                   )}
                   <WorkbenchList
                     items={visibleItems}
+                    loading={resourcesLoading}
+                    loadingLabel={t("hand.status.loadingResources", "正在读取资源…")}
                     getKey={(item) => item.id}
                     card={toCard}
                     selectedKey={createOpen ? null : effectiveSelectedId}
@@ -982,7 +1003,13 @@ export function ResourceTabView({
                       });
                     }}
                     empty={
-                      items.length > 0 ? (
+                      resourcesLoading ? (
+                        <EmptyState
+                          center
+                          loading
+                          loadingText={t("hand.status.loadingResources", "正在读取资源…")}
+                        />
+                      ) : items.length > 0 ? (
                         <EmptyState
                           center
                           title={t("hand.status.emptyMatch", "没有匹配的 {title}", { title: meta.title })}

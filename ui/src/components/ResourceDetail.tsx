@@ -94,6 +94,35 @@ async function copyTextToClipboard(text: string): Promise<boolean> {
   }
 }
 
+function TargetIdCopyValue({
+  targetId,
+  engineName,
+  copied,
+  onCopy,
+}: {
+  targetId: string;
+  engineName?: string;
+  copied: boolean;
+  onCopy: (text: string) => void;
+}) {
+  const displayName = engineName?.trim();
+  return (
+    <span className="hand-copy-value-row">
+      <span className="hand-copy-value-text" title={targetId}>
+        {displayName ? (
+          <span className="hand-copy-value-display">
+            <span className="hand-copy-value-name">{displayName}</span>
+            <span className="hand-copy-value-raw sp-mono">{targetId}</span>
+          </span>
+        ) : (
+          targetId
+        )}
+      </span>
+      <CopyTargetIdButton value={targetId} copied={copied} onCopy={onCopy} />
+    </span>
+  );
+}
+
 function CopyTargetIdButton({
   value,
   copied,
@@ -259,6 +288,7 @@ export interface ResourceDetailProps {
   skills: CatalogItem[];
   mcp: CatalogItem[];
   combinations: CombinationRecord[];
+  resourcesLoading?: boolean;
   allTags: string[];
   harnessRefreshTick: number;
   mcpSecretsResetTick?: number;
@@ -574,14 +604,12 @@ function SkillDetailView(props: ResourceDetailProps & { data: SkillDetail; usage
                       label: t("hand.detail.propTargetId", "目标标识"),
                       labelExtra: <AiContextIndicator tooltip={t("hand.aiTip.skillTargetId", "该标识作为 Skill 名称与调用入口提供给 AI")} />,
                       value: (
-                        <span className="hand-copy-value-row">
-                          <span className="hand-copy-value-text" title={data.targetId}>{data.targetId}</span>
-                          <CopyTargetIdButton
-                            value={data.targetId}
-                            copied={copiedTargetId}
-                            onCopy={(val) => void handleCopyTargetId(val)}
-                          />
-                        </span>
+                        <TargetIdCopyValue
+                          targetId={data.targetId}
+                          engineName={data.harnessSource?.displayName}
+                          copied={copiedTargetId}
+                          onCopy={(val) => void handleCopyTargetId(val)}
+                        />
                       ),
                       mono: true,
                     },
@@ -690,14 +718,12 @@ function SkillDetailView(props: ResourceDetailProps & { data: SkillDetail; usage
                   label: t("hand.detail.propTargetId", "目标标识"),
                   labelExtra: <AiContextIndicator tooltip={t("hand.aiTip.skillTargetId", "该标识作为 Skill 名称与调用入口提供给 AI")} />,
                   value: (
-                    <span className="hand-copy-value-row">
-                      <span className="hand-copy-value-text" title={data.targetId}>{data.targetId}</span>
-                      <CopyTargetIdButton
-                        value={data.targetId}
-                        copied={copiedTargetId}
-                        onCopy={(val) => void handleCopyTargetId(val)}
-                      />
-                    </span>
+                    <TargetIdCopyValue
+                      targetId={data.targetId}
+                      engineName={data.harnessSource?.displayName}
+                      copied={copiedTargetId}
+                      onCopy={(val) => void handleCopyTargetId(val)}
+                    />
                   ),
                   mono: true,
                 },
@@ -1434,7 +1460,7 @@ interface ComboPageDraft {
 
 function ComboDetailView(props: ResourceDetailProps & { data: CombinationRecord; usage: ConsumerUsage }) {
   const {
-    data, usage, justCreated, skills, mcp, combinations, allTags,
+    data, usage, justCreated, skills, mcp, combinations, allTags, resourcesLoading = false,
     onBack, onDirtyChange, onSaved, onJump, onDeleteCombo,
     onLaunchCombo,
   } = props;
@@ -1463,6 +1489,12 @@ function ComboDetailView(props: ResourceDetailProps & { data: CombinationRecord;
   }, [skills, mcp]);
   const digestByKeyRef = useRef(digestByKey);
   digestByKeyRef.current = digestByKey;
+  const uninstalledToolName = (collection: string, id: string): string => {
+    const cacheKey = `${collection === "tool-manager.skills" ? "skill" : "mcp"}:${id}`;
+    const entry = previewCacheRef.current[cacheKey];
+    if (entry?.status === "loaded" && entry.data.name.trim()) return entry.data.name.trim();
+    return t("hand.combo.uninstalledTool", "未安装的工具");
+  };
 
   const comboSummary = combinations.find((c) => c.id === data.id);
   const marketCategories = readItemMarketCategories(data.marketCategories?.length ? data : (comboSummary ?? data));
@@ -1920,8 +1952,10 @@ function ComboDetailView(props: ResourceDetailProps & { data: CombinationRecord;
                   );
                 })}
                 {!q &&
+                  !resourcesLoading &&
                   unavailable.map((it) => {
                     const key = `${it.collection}|${it.id}`;
+                    const readableName = uninstalledToolName(it.collection, it.id);
                     return (
                       <div className="hand-combo-item is-unavailable" data-combo-row={`missing:${it.id}`} key={key}>
                         <div className="sp-row sp-row--compact hand-combo-row">
@@ -1930,15 +1964,17 @@ function ComboDetailView(props: ResourceDetailProps & { data: CombinationRecord;
                               type="checkbox"
                               className="hand-combo-checkbox"
                               checked={chosenSet.has(key)}
-                              aria-label={t("hand.combo.toggleCheck", "勾选 {name}", { name: it.id })}
+                              aria-label={t("hand.combo.toggleCheck", "勾选 {name}", { name: readableName })}
                               onChange={(e) => toggleItem(key, e.target.checked)}
                             />
                           </span>
                           <span className="sp-row-main">
                             <span className="sp-row-title">
-                              <span className="sp-row-name sp-selectable" title={it.id}>{it.id}</span>
+                              <span className="sp-row-name sp-selectable" title={readableName}>{readableName}</span>
                             </span>
                             <span className="sp-row-sub">
+                              <span className="sp-mono sp-selectable" title={it.id}>{it.id}</span>
+                              {" · "}
                               {t("hand.combo.unavailableHint", "本机未安装，保存前可取消勾选移除")}
                             </span>
                           </span>
@@ -1949,12 +1985,18 @@ function ComboDetailView(props: ResourceDetailProps & { data: CombinationRecord;
                       </div>
                     );
                   })}
-                {matchSkills.length === 0 && matchMcps.length === 0 && (Boolean(q) || unavailable.length === 0) && (
-                  <p className="hand-combo-empty" data-combo-empty={q ? "filter" : "none"}>
-                    {q
-                      ? t("hand.combo.emptyFilter", "没有匹配的 Skill 或 MCP，试试清空筛选词。")
-                      : t("hand.combo.emptyTools", "暂无可选 Skill 或 MCP，请先导入 Skill 或登记 MCP。")}
+                {resourcesLoading ? (
+                  <p className="hand-combo-empty" data-combo-empty="loading" role="status" aria-busy="true">
+                    {t("hand.combo.loadingTools", "正在读取工具库…")}
                   </p>
+                ) : (
+                  matchSkills.length === 0 && matchMcps.length === 0 && (Boolean(q) || unavailable.length === 0) && (
+                    <p className="hand-combo-empty" data-combo-empty={q ? "filter" : "none"}>
+                      {q
+                        ? t("hand.combo.emptyFilter", "没有匹配的 Skill 或 MCP，试试清空筛选词。")
+                        : t("hand.combo.emptyTools", "暂无可选 Skill 或 MCP，请先导入 Skill 或登记 MCP。")}
+                    </p>
+                  )
                 )}
               </div>
             </div>

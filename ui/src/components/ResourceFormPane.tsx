@@ -1026,6 +1026,7 @@ export function CombinationFormPane({
   allTags,
   skills,
   mcp,
+  resourcesLoading = false,
   exiting = false,
   onBack,
   onCancel,
@@ -1037,6 +1038,7 @@ export function CombinationFormPane({
   allTags: string[];
   skills: CatalogItem[];
   mcp: CatalogItem[];
+  resourcesLoading?: boolean;
   exiting?: boolean;
   onBack?: () => void;
   onCancel: () => void;
@@ -1325,7 +1327,7 @@ export function CombinationFormPane({
                       })}
                     </>
                   )}
-                  {!q && unavailable.length > 0 && (
+                  {!q && !resourcesLoading && unavailable.length > 0 && (
                     <>
                       <div className="hand-check-group-label">
                         {t("hand.form.comboUnavailable", "未安装引用 ({count})", { count: unavailable.length })}
@@ -1347,10 +1349,16 @@ export function CombinationFormPane({
                       })}
                     </>
                   )}
-                  {!hasAny && (
-                    <p className="sp-meta" style={{ padding: 10, margin: 0 }}>
-                      {t("hand.form.comboEmptyTools", "暂无可选工具，请先导入 Skill 或登记 MCP。")}
+                  {resourcesLoading ? (
+                    <p className="sp-meta" style={{ padding: 10, margin: 0 }} role="status" aria-busy="true">
+                      {t("hand.combo.loadingTools", "正在读取工具库…")}
                     </p>
+                  ) : (
+                    !hasAny && (
+                      <p className="sp-meta" style={{ padding: 10, margin: 0 }}>
+                        {t("hand.form.comboEmptyTools", "暂无可选工具，请先导入 Skill 或登记 MCP。")}
+                      </p>
+                    )
                   )}
                 </div>
               </div>
