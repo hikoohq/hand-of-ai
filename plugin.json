@@ -3,7 +3,7 @@
   "protocolMajor": 1,
   "id": "hikoo.hand-of-ai",
   "name": "AI之手 · Hand of AI",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Manage open Skills, MCP servers and combinations.",
   "kind": "composite",
   "privileges": [
