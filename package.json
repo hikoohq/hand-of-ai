@@ -1,6 +1,6 @@
 {
   "name": "@hikoo-plugins/hand-of-ai",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "description": "AI之手 · Hand of AI — Zero-host-coupling Skill & MCP manager plugin built on @hikoo-core/*.",
   "license": "Apache-2.0",
   "type": "module",
