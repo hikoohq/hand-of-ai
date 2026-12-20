@@ -246,8 +246,12 @@ export function SkillFormPane({
       ? t("hand.val.contentRequired", "请输入 SKILL.md 正文内容。")
       : undefined;
 
+  useEffect(() => {
+    if (shellRef.current) shellRef.current.inert = Boolean(exiting);
+  }, [exiting]);
+
   const handleSubmit = async () => {
-    if (!bridge || busy) return;
+    if (!bridge || busy || exiting) return;
     setSubmitAttempted(true);
     setSubmitError(null);
     const trimmedName = name.trim();
@@ -520,7 +524,7 @@ export function SkillFormPane({
         mode={existing ? "edit" : "create"}
         dirty={dirty}
         saving={busy}
-        canSave={!busy}
+        canSave={!busy && !exiting}
         validationIssues={validationIssues}
         changeToken={pageDraft.changeToken}
         errorText={submitError}
@@ -753,8 +757,12 @@ export function McpFormPane({
     return list;
   }, [command, idPrefix, locale, mcpCredKeyError, mcpIdCheck, name, transport, url]);
 
+  useEffect(() => {
+    if (shellRef.current) shellRef.current.inert = Boolean(exiting);
+  }, [exiting]);
+
   const handleSubmit = async () => {
-    if (!bridge || busy) return;
+    if (!bridge || busy || exiting) return;
     setSubmitAttempted(true);
     setSubmitError(null);
     const trimmedName = name.trim();
@@ -1114,7 +1122,7 @@ export function McpFormPane({
         mode={existing ? "edit" : "create"}
         dirty={dirty}
         saving={busy}
-        canSave={!busy}
+        canSave={!busy && !exiting}
         validationIssues={validationIssues}
         changeToken={pageDraft.changeToken}
         errorText={submitError}
@@ -1271,8 +1279,12 @@ export function CombinationFormPane({
     return list;
   }, [chosen.length, idPrefix, locale, name]);
 
+  useEffect(() => {
+    if (shellRef.current) shellRef.current.inert = Boolean(exiting);
+  }, [exiting]);
+
   const handleSubmit = async () => {
-    if (!bridge || busy) return;
+    if (!bridge || busy || exiting) return;
     setSubmitAttempted(true);
     setSubmitError(null);
     const trimmedName = name.trim();
@@ -1518,7 +1530,7 @@ export function CombinationFormPane({
         mode={existing ? "edit" : "create"}
         dirty={dirty}
         saving={busy}
-        canSave={!busy}
+        canSave={!busy && !exiting}
         validationIssues={validationIssues}
         changeToken={pageDraft.changeToken}
         errorText={submitError}

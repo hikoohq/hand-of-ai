@@ -133,6 +133,7 @@ function HandAppInner() {
   const [cliFocusTerminalId, setCliFocusTerminalId] = useState<string | null>(null);
 
   const resourceLoadSeqRef = useRef(0);
+  const navSeqRef = useRef(0);
   const hasLoadedResourcesRef = useRef(false);
   const pendingSelectedRef = useRef<{ selection: ResourceSelection; canSelect?: () => boolean } | null>(null);
   const selectedRef = useRef(selectedByKind);
@@ -322,7 +323,9 @@ function HandAppInner() {
     (nextId: string) => {
       const next = nextId as HandTabId;
       if (next === tabRef.current && marketOpenKind === "none") return;
+      const navSeq = ++navSeqRef.current;
       guardCurrentTabDirty(() => {
+        if (navSeq !== navSeqRef.current) return;
         setMarketOpenKind("none");
         setTab(next);
         if (next === "skill" || next === "mcp" || next === "combinations") void loadResources({ keepDetail: false });
@@ -333,14 +336,21 @@ function HandAppInner() {
   );
 
   const handleJumpResource = useCallback(
-    (sel: ResourceSelection) => {
+    (sel: ResourceSelection, expectedNavSeq?: number) => {
+      const navSeq = expectedNavSeq ?? ++navSeqRef.current;
+      if (navSeq !== navSeqRef.current) return;
       const targetTab = TAB_FOR_KIND[sel.kind];
       const jump = () => {
+        if (navSeq !== navSeqRef.current) return;
         setMarketOpenKind("none");
         setKindSelection(sel.kind, sel.id);
         setTab(targetTab);
       };
-      if (targetTab !== tabRef.current) guardCurrentTabDirty(jump);
+      const leavingResource =
+        targetTab !== tabRef.current ||
+        selectedRef.current[sel.kind] !== sel.id ||
+        Boolean(dirtyByKindRef.current[sel.kind]?.dirty);
+      if (leavingResource) guardCurrentTabDirty(jump);
       else jump();
     },
     [guardCurrentTabDirty, setKindSelection, setMarketOpenKind, setTab],
@@ -355,22 +365,27 @@ function HandAppInner() {
       return;
     }
     if (focus.tab === "skill" || focus.tab === "mcp" || focus.tab === "combination") {
+      const navSeq = ++navSeqRef.current;
+      const kind = focus.tab as ResourceKind;
+      const itemId = focus.itemId;
       void loadResources().then(() => {
-        handleJumpResource({ kind: focus.tab as ResourceKind, id: focus.itemId! });
+        if (navSeq !== navSeqRef.current) return;
+        handleJumpResource({ kind, id: itemId }, navSeq);
       });
     }
   });
 
   const triggerCreate = useCallback(
     (kind: ResourceKind) => {
+      const navSeq = ++navSeqRef.current;
       const targetTab = TAB_FOR_KIND[kind];
       const open = () => {
+        if (navSeq !== navSeqRef.current) return;
         setMarketOpenKind("none");
         setTab(targetTab);
         setCreateRequestByKind((prev) => ({ ...prev, [kind]: prev[kind] + 1 }));
       };
-      if (targetTab !== tabRef.current) guardCurrentTabDirty(open);
-      else open();
+      guardCurrentTabDirty(open);
     },
     [guardCurrentTabDirty, setMarketOpenKind, setTab],
   );
@@ -450,7 +465,6 @@ function HandAppInner() {
     catalogErrors,
     resourceError,
     resourcesLoading,
-    lastSync,
     detailRefreshTick,
     harnessRefreshTick,
     onJump: handleJumpResource,

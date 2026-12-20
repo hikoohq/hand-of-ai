@@ -1931,8 +1931,13 @@ function ComboDetailView(props: ResourceDetailProps & { data: CombinationRecord;
                           <button
                             type="button"
                             className="hand-combo-chev-btn"
-                            tabIndex={-1}
-                            aria-hidden="true"
+                            aria-expanded={expanded}
+                            aria-controls={panelId}
+                            aria-label={
+                              expanded
+                                ? t("hand.combo.collapseItem", "收起 {name}", { name: item.title })
+                                : t("hand.combo.expandItem", "展开 {name}", { name: item.title })
+                            }
                             onClick={() => toggleExpand(kind, item.id)}
                           >
                             <svg className="hand-combo-chev" viewBox="0 0 16 16" aria-hidden="true">

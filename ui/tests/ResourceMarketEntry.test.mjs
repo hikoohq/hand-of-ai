@@ -57,7 +57,6 @@ test("ResourceTabView renders persistent single-category market button for Skill
                   allTags={[]}
                   catalogErrors={[]}
                   resourceError=""
-                  lastSync={new Date()}
                   selectedId={null}
                   detailRefreshTick={0}
                   harnessRefreshTick={0}

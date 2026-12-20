@@ -559,17 +559,14 @@ test("Hand unified save bar regressions: MCP secrets/in-flight/args, Combo revis
     assert.equal(saveCalls.length, 1);
     assert.equal(saveCalls[0].expectedRevision, "rev-1", "M5: must send pinned draft revision rev-1, not external rev-2");
 
-    // Discard/reset -> opens ConfirmDialog in Wave A PageSaveBar; confirm to adopt rev-2 and "Renamed Externally"
+    // Discard/reset -> must open ConfirmDialog in Wave A PageSaveBar; confirm to adopt rev-2 and "Renamed Externally"
     const resetBtn = findResetBtn(container);
     await clickBtn(resetBtn);
     const confirmResetBtn = doc.body.findAll(
       (el) => el.tagName === "BUTTON" && el.classList.contains("sp-button--danger"),
     )[0];
-    if (confirmResetBtn) {
-      await clickBtn(confirmResetBtn);
-    } else if (container.findAll((el) => el.getAttribute("data-page-save-bar") === "true")[0]?.getAttribute("data-dirty") === "true") {
-      await clickBtn(resetBtn);
-    }
+    assert.ok(confirmResetBtn, "reset must open ConfirmDialog with danger confirm button");
+    await clickBtn(confirmResetBtn);
 
     // Now edit tag again and perform 2 consecutive saves (rev-2 -> rev-3) without prop refresh in between!
     const tagInput2 = findVisibleTagInput();

@@ -611,6 +611,8 @@ const HAND_MESSAGES: MessageBundle = {
     en: "Local Encrypted Vault · Persisted on Save",
   },
   "hand.secrets.stageVault": { "zh-CN": "暂存密钥", en: "Stage Secret" },
+  "hand.combo.expandItem": { "zh-CN": "展开 {name}", en: "Expand {name}" },
+  "hand.combo.collapseItem": { "zh-CN": "收起 {name}", en: "Collapse {name}" },
 };
 
 i18n.register(HAND_MESSAGES);

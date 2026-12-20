@@ -60,10 +60,10 @@ test("BuiltinMcpSection renders read-only system MCP servers, filters by server 
           ],
         },
       ];
-      export function renderList(items, query = "", defaultOpen = false) {
+      export function renderList(items, query = "") {
         return renderToStaticMarkup(
           <UiBridgeProvider bridge={bridge} scrollbars="native">
-            <BuiltinMcpSection items={items} filterQuery={query} defaultOpen={defaultOpen} />
+            <BuiltinMcpSection items={items} filterQuery={query} />
           </UiBridgeProvider>,
         );
       }
@@ -84,11 +84,6 @@ test("BuiltinMcpSection renders read-only system MCP servers, filters by server 
   assert.match(html, /aria-expanded="false"/);
   assert.doesNotMatch(html, /read_previous_context/, "collapsed by default via CollapsibleDocBlock");
   assert.doesNotMatch(html, /删除|编辑|保存/);
-
-  const expandedHtml = renderList(sample, "", true);
-  assert.match(expandedHtml, /read_previous_context/);
-  assert.match(expandedHtml, /只读/);
-  assert.doesNotMatch(expandedHtml, /删除|编辑|保存/);
 
   assert.equal(filterBuiltinMcps(sample, "read_previous_context").length, 1);
   assert.equal(filterBuiltinMcps(sample, "read_previous_context")[0].name, "hikoo-secretary");

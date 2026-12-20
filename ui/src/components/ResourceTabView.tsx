@@ -115,7 +115,6 @@ export interface ResourceTabViewProps {
   catalogErrors: CatalogErrorEntry[];
   resourceError?: unknown;
   resourcesLoading?: boolean;
-  lastSync?: Date | null;
   selectedId: string | null;
   detailRefreshTick: number;
   harnessRefreshTick: number;

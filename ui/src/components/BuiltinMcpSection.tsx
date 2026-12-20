@@ -61,10 +61,9 @@ export function filterBuiltinMcps(
 export interface BuiltinMcpSectionProps {
   items: readonly BuiltinMcpServerInfo[];
   filterQuery?: string;
-  defaultOpen?: boolean;
 }
 
-export function BuiltinMcpSection({ items, filterQuery = "", defaultOpen = false }: BuiltinMcpSectionProps) {
+export function BuiltinMcpSection({ items, filterQuery = "" }: BuiltinMcpSectionProps) {
   useUiLocale();
 
   const visibleItems = useMemo(
@@ -97,7 +96,6 @@ export function BuiltinMcpSection({ items, filterQuery = "", defaultOpen = false
           return (
             <article key={item.name} className="hand-builtin-card" role="listitem">
               <CollapsibleDocBlock
-                defaultOpen={defaultOpen}
                 summary={
                   <span className="hand-builtin-row-main">
                     <span className="hand-builtin-row-top">
