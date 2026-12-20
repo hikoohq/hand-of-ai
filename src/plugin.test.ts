@@ -400,25 +400,37 @@ test("Market Skill uninstall archives private files and retains the active Skill
 
 test("Consumers include enabled local seats and expand combinations", async (t) => {
   const leaf = { kind: "skill", id: "read" } as const, ref = { collection: COLLECTIONS.SKILLS, id: leaf.id };
+  const shared = { kind: "mcp", id: "shared" } as const, personal = { kind: "mcp", id: "personal" } as const;
   const combo = { kind: "combination", id: "kit" } as const, comboRef = { collection: COLLECTIONS.COMBINATIONS, id: combo.id };
   const writer = { label: "身份", name: "Writer", ref: "identity:writer" };
   const { home, methods, ui } = await setup(t);
   await ui("skills.import", { name: "Read", targetId: leaf.id, content: "# Read" });
-  await writeResource(home, "combination", combo.id, { specVersion: "1", name: "Kit", items: [leaf] });
+  for (const { id } of [shared, personal]) {
+    await writeResource(home, "mcp", id, { specVersion: "1", name: id, type: "stdio", command: "node" });
+  }
+  await writeResource(home, "combination", combo.id, { specVersion: "1", name: "Kit", items: [leaf, shared] });
   for (const id of ["writer", "writer2"]) await writeResource(home, "identity", id, { specVersion: "1", name: writer.name, harness: "local", tools: [combo] });
-  const root = join(home, "project"), seat = { id: "on", name: "Seat", overrideName: "Lead", identity: "writer", role: "", tools: [leaf] };
+  const root = join(home, "project"), seat = { id: "on", name: "Seat", overrideName: "Lead", identity: "writer", role: "", tools: [personal] };
   await writeResource(home, "workspace", "ws", { specVersion: "1", name: "Workspace", rootPath: root });
   await writeWorkspaceFile(root, { specVersion: "1", id: "ws", name: "Workspace", repos: [] });
-  await writeGroup(root, { specVersion: "1", name: "Group", leadMemberId: seat.id, rules: "", lifecycle: "completed", sharedTools: [leaf],
+  await writeGroup(root, { specVersion: "1", name: "Group", leadMemberId: seat.id, rules: "", lifecycle: "completed", sharedTools: [shared],
     members: [seat, { ...seat, id: "off", disabled: true }] });
   const call = async <T>(method: string, input: Params = {}) => await methods["tooling.consumers." + method](input, externalPlugin) as T;
   const { complete, targets } = await call<ConsumerTargetsResult>("targets");
   assert.deepEqual([complete, targets.map(target => target.ref)], [true, ["identity:writer", "identity:writer2", "member:ws:on"]]);
-  const { toolCount, issueCount, groupId, groupName, archived, layerLabels } = targets[2];
-  assert.deepEqual({ toolCount, issueCount, groupId, groupName, archived, layerLabels }, {
-    toolCount: 1, issueCount: 0, groupId: "ws", groupName: "Group", archived: true,
+  const mount = ({ targetType, identityId, groupId, memberId, skillCount, mcpCount, toolCount }:
+    ConsumerTargetsResult["targets"][number] | ConsumerLayersResult) =>
+    [targetType, identityId, groupId, memberId, skillCount, mcpCount, toolCount];
+  const { issueCount, groupName, archived, layerLabels } = targets[2];
+  assert.deepEqual({ issueCount, groupName, archived, layerLabels }, {
+    issueCount: 0, groupName: "Group", archived: true,
     layerLabels: ["身份：Writer", "项目组共享：Group", "席位专属：Lead"],
   });
+  assert.deepEqual(mount(targets[0]), ["identity", "writer", undefined, undefined, 1, 1, 2]);
+  assert.deepEqual(mount(targets[2]), ["group-member", "writer", "ws", "on", 1, 2, 3]);
+  for (const target of targets) {
+    assert.deepEqual(mount(await call<ConsumerLayersResult>("layers", { routeId: target.routeId })), mount(target));
+  }
   const { layers } = await call<ConsumerLayersResult>("layers", { routeId: targets[2].routeId });
   assert.deepEqual(layers.map(layer => layer.label), ["身份：Writer", "项目组共享：Group", "席位专属：Lead"]);
   assert.deepEqual(await call<ConsumerFindResult>("find", { ref }), { complete: true, users: [
@@ -438,7 +450,7 @@ test("consumer targets skip empty settings and report resolver problems once", a
   const targets = () => methods["tooling.consumers.targets"]({}, externalPlugin) as Promise<ConsumerTargetsResult>;
   await identity("empty", []);
   const [empty] = (await targets()).targets;
-  assert.deepEqual([empty.ref, empty.toolCount, empty.issueCount], ["identity:empty", 0, 0]);
+  assert.deepEqual([empty.ref, empty.skillCount, empty.mcpCount, empty.toolCount, empty.issueCount], ["identity:empty", 0, 0, 0, 0]);
   assert.equal(resolve.mock.calls.length, 0);
   for (const [id, command] of [["server-a", "node"], ["server-b", "deno"]]) {
     await writeResource(home, "mcp", id, { specVersion: "1", name: id, targetId: "shared", type: "stdio", command });
@@ -448,4 +460,6 @@ test("consumer targets skip empty settings and report resolver problems once", a
   const problem = entries.find(target => target.ref === "identity:problem")!;
   assert.deepEqual([problem.toolCount, problem.issueCount, problem.hasError], [0, 2, true]);
   assert.equal(resolve.mock.calls.length, 1);
+  const details = await methods["tooling.consumers.layers"]({ routeId: empty.routeId }, externalPlugin) as ConsumerLayersResult;
+  assert.deepEqual([details.skillCount, details.mcpCount, details.toolCount], [0, 0, 0]);
 });

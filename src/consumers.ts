@@ -13,8 +13,8 @@ import {
 
 const LOCAL_PROVIDER = "__local__";
 const collections = { skill: COLLECTIONS.SKILLS, mcp: COLLECTIONS.MCP, combination: COLLECTIONS.COMBINATIONS };
-type GroupLocation = Pick<ConsumerTargetEntry, "groupId" | "groupName" | "archived">;
-type LocalConsumer = Pick<ConsumerTargetEntry, "routeId" | "ref" | "kindLabel" | "name"> & GroupLocation & { layers: ResolveLayer[] };
+type ConsumerLocation = Pick<ConsumerTargetEntry, "targetType" | "identityId" | "groupId" | "groupName" | "memberId" | "archived">;
+type LocalConsumer = Pick<ConsumerTargetEntry, "routeId" | "ref" | "kindLabel" | "name"> & ConsumerLocation & { layers: ResolveLayer[] };
 
 function toolRef({ kind, id, version }: Selection): ToolRef {
   return { collection: collections[kind], id, ...(version !== undefined && { version }) };
@@ -22,6 +22,11 @@ function toolRef({ kind, id, version }: Selection): ToolRef {
 
 function toolLayer(label: string, tools: readonly Selection[]): ResolveLayer {
   return { label, refs: tools.map(toolRef) };
+}
+
+function countTools(tools: ResolveResult["tools"]) {
+  const skillCount = tools.filter(tool => tool.kind === "skill").length;
+  return { skillCount, mcpCount: tools.length - skillCount, toolCount: tools.length };
 }
 
 export function usesTool(
@@ -71,13 +76,14 @@ export class ConsumersDirectory {
     const identities = new Map<string, Identity>();
     const consumers: LocalConsumer[] = [];
     let complete = errors.length === 0;
-    const add = (ref: string, kindLabel: string, name: string, layers: ResolveLayer[], location?: GroupLocation) => {
+    const add = (ref: string, kindLabel: string, name: string, layers: ResolveLayer[], location: ConsumerLocation) => {
       consumers.push({ routeId: encodeRoute(ref), ref, kindLabel, name, layers, ...location });
     };
     for (const resource of resources) {
       if (resource.kind !== "identity") continue;
       identities.set(resource.id, resource);
-      add("identity:" + resource.id, "身份", resource.name, [toolLayer("身份：" + resource.name, resource.tools)]);
+      add("identity:" + resource.id, "身份", resource.name, [toolLayer("身份：" + resource.name, resource.tools)],
+        { targetType: "identity", identityId: resource.id });
     }
     for (const workspace of resources) {
       if (workspace.kind !== "workspace") continue;
@@ -97,7 +103,10 @@ export class ConsumersDirectory {
           if (identity?.tools.length) layers.push(toolLayer("身份：" + identity.name, identity.tools));
           if (group.sharedTools?.length) layers.push(toolLayer("项目组共享：" + group.name, group.sharedTools));
           if (member.tools?.length) layers.push(toolLayer("席位专属：" + name, member.tools));
-          add(`member:${workspace.id}:${member.id}`, "项目组席位", `${group.name} · ${name}`, layers, location);
+          add(`member:${workspace.id}:${member.id}`, "项目组席位", `${group.name} · ${name}`, layers, {
+            ...location, targetType: "group-member", memberId: member.id,
+            ...(member.identity && { identityId: member.identity }),
+          });
         }
       } catch {
         complete = false;
@@ -121,10 +130,10 @@ export class ConsumersDirectory {
     const mounted = (layers: ResolveLayer[]) => layers.some(layer => layer.refs.length > 0);
     const catalog = consumers.some(({ layers }) => mounted(layers)) ? await readCatalog(this.home, ["skill", "mcp", "combination"]) : undefined;
     const targets = await Promise.all(consumers.map(async ({ layers, ...target }) => {
-      if (!mounted(layers)) return { ...target, toolCount: 0, issueCount: 0 };
+      if (!mounted(layers)) return { ...target, ...countTools([]), issueCount: 0 };
       const { tools, issues } = await this.resolve(layers, catalog?.resources);
       return {
-        ...target, toolCount: tools.length, issueCount: issues.length,
+        ...target, ...countTools(tools), issueCount: issues.length,
         ...(issues.some(issue => issue.severity === "error") && { hasError: true }),
         layerLabels: layers.map(layer => layer.label),
       };
@@ -138,7 +147,8 @@ export class ConsumersDirectory {
     const { consumers } = await this.localConsumers();
     const consumer = consumers.find(target => target.ref === ref);
     if (!consumer) throw notFound("Consumer not found.");
-    const { name, layers } = consumer;
-    return { name, layers, issues: [], resolved: await this.resolve(layers) };
+    const { name, layers, targetType, identityId, groupId, memberId } = consumer;
+    const resolved = await this.resolve(layers);
+    return { name, layers, targetType, identityId, groupId, memberId, ...countTools(resolved.tools), issues: [], resolved };
   }
 }

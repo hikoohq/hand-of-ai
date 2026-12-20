@@ -124,6 +124,16 @@ export interface ConsumerTargetItem {
   name: string;
 }
 
+interface ConsumerMountTarget {
+  targetType: "identity" | "group-member";
+  identityId?: string;
+  groupId?: string;
+  memberId?: string;
+  skillCount: number;
+  mcpCount: number;
+  toolCount: number;
+}
+
 export interface ConsumerUserItem {
   label: string;
   name: string;
@@ -135,13 +145,11 @@ export interface ConsumerFindResult {
   users: ConsumerUserItem[];
 }
 
-export interface ConsumerTargetEntry extends ConsumerTargetItem {
+export interface ConsumerTargetEntry extends ConsumerTargetItem, ConsumerMountTarget {
   routeId: string;
-  toolCount: number;
   issueCount: number;
   hasError?: boolean;
   layerLabels?: string[];
-  groupId?: string;
   groupName?: string;
   archived?: boolean;
 }
@@ -151,7 +159,7 @@ export interface ConsumerTargetsResult {
   targets: ConsumerTargetEntry[];
 }
 
-export interface ConsumerLayersResult {
+export interface ConsumerLayersResult extends ConsumerMountTarget {
   name: string;
   layers: ResolveLayer[];
   issues: Array<{ code: string; message?: string; severity?: "error" | "warning"; details?: Record<string, unknown> }>;
