@@ -544,7 +544,7 @@ function HandAppInner() {
                   variant="primary"
                   onClick={() => handleJumpResource({ kind, id: target.id })}
                 >
-                  {t("hand.market.viewLocalBtn", "前往 AI之手 查看")}
+                  {t("hand.market.viewLocalBtn", "前往工具查看")}
                 </Button>
               ))}
             {surface !== "standalone" && (

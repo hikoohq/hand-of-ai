@@ -33,7 +33,7 @@ const HAND_MESSAGES: MessageBundle = {
   "hand.market.noLocalTargets": { "zh-CN": "采用回执中没有本机资源。", en: "The installation receipt contains no local resources." },
   "hand.market.unexpectedTarget": { "zh-CN": "采用回执未返回 Skill 或 MCP。", en: "Expected a Skill or MCP in the installation receipt." },
   "hand.market.targetMismatch": { "zh-CN": "本机资源与采用回执不符。", en: "The local resource does not match the installation receipt." },
-  "hand.market.viewLocalBtn": { "zh-CN": "前往 AI之手 查看", en: "Open in Hand of AI" },
+  "hand.market.viewLocalBtn": { "zh-CN": "前往工具查看", en: "Open in Tools" },
   "hand.market.goChat": { "zh-CN": "去对话中使用", en: "Use in chat" },
   "hand.market.cloudstone": { "zh-CN": "AI 市集", en: "Market of AI" },
   "hand.market.official": { "zh-CN": "AI 市集", en: "Market of AI" },
@@ -505,7 +505,7 @@ const HAND_MESSAGES: MessageBundle = {
     en: "Turn on sharing and the Skills and MCPs you set up in tools like Claude Code become available to your other AI tools — read-only, original files untouched.",
   },
   "hand.guide.s.nativeActionStandalone": { "zh-CN": "前往本机引擎", en: "Open Local Engines" },
-  "hand.guide.s.nativeActionEmbedded": { "zh-CN": "前往 命途", en: "Open Path of AI" },
+  "hand.guide.s.nativeActionEmbedded": { "zh-CN": "前往身份", en: "Open Identities" },
   "hand.guide.s.marketTitle": {
     "zh-CN": "从市场下载现成的 Skills",
     en: "Get ready-made Skills from Market",
@@ -622,6 +622,14 @@ const HAND_MESSAGES: MessageBundle = {
   "hand.secrets.dialogEyebrowUnified": {
     "zh-CN": "本机加密 Vault · 随底部保存一并落盘",
     en: "Local Encrypted Vault · Persisted on Save",
+  },
+  "hand.consumers.standaloneGroupHint": {
+    "zh-CN": "独立窗口暂不支持直跳项目组，请在 Hikoo 主应用的「项目组 → 成员」中配置挂载。",
+    en: "Direct jump to Groups is unavailable in standalone mode. Configure mounts under Groups → Members in the main Hikoo app.",
+  },
+  "hand.consumers.navFailed": {
+    "zh-CN": "跳转配置页失败，请手动前往对应页面配置挂载。",
+    en: "Failed to navigate to the mount settings page. Please open it manually.",
   },
   "hand.secrets.stageVault": { "zh-CN": "暂存密钥", en: "Stage Secret" },
   "hand.combo.expandItem": { "zh-CN": "展开 {name}", en: "Expand {name}" },
