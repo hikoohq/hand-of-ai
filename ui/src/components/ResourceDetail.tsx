@@ -3,6 +3,7 @@ import {
   ActionMenu,
   AiContextIndicator,
   Button,
+  CollapsibleDocBlock,
   ConfigSectionCard,
   ConfigSubTabPanel,
   ConfigSubTabs,
@@ -627,7 +628,12 @@ function SkillDetailView(props: ResourceDetailProps & { data: SkillDetail; usage
                 }
                 count={data.entryFile}
               >
-                <pre className="hand-doc-card">{data.content}</pre>
+                <CollapsibleDocBlock
+                  summary={t("hand.doc.skillSummary", "查看说明正文（SKILL.md）")}
+                  badge={data.entryFile}
+                  markdown={data.content}
+                  maxHeight={420}
+                />
               </ConfigSectionCard>
             </>
           ) : (

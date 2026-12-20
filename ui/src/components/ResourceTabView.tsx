@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { createPortal } from "react-dom";
 import {
+  ActionableErrorNotice,
   Button,
   EMPTY_FILTER_STATE,
   EmptyState,
@@ -9,7 +9,7 @@ import {
   Notice,
   originBadgeLabel,
   PaperDraftCard,
-  StatusBar,
+  PopoverPortal,
   WorkbenchList,
   useCardDensity,
   usePaperToast,
@@ -38,6 +38,7 @@ import {
 } from "../draft-motion.js";
 import {
   errorText,
+  handErrorOverrides,
   resourceKindLabel,
   type BuiltinMcpServerInfo,
   type CatalogErrorEntry,
@@ -112,9 +113,9 @@ export interface ResourceTabViewProps {
   combinations: CombinationRecord[];
   allTags: string[];
   catalogErrors: CatalogErrorEntry[];
-  resourceError: string;
+  resourceError?: unknown;
   resourcesLoading?: boolean;
-  lastSync: Date | null;
+  lastSync?: Date | null;
   selectedId: string | null;
   detailRefreshTick: number;
   harnessRefreshTick: number;
@@ -146,9 +147,8 @@ export function ResourceTabView({
   combinations,
   allTags,
   catalogErrors,
-  resourceError,
+  resourceError = null,
   resourcesLoading = false,
-  lastSync,
   selectedId,
   detailRefreshTick,
   harnessRefreshTick,
@@ -176,9 +176,8 @@ export function ResourceTabView({
   const [filter, setFilter] = useState<FilterState>(() => ({ ...EMPTY_FILTER_STATE, sort: "name" }));
   const [desktopMode, setDesktopMode] = useState<ListDetailMode>("split");
   const [mobileView, setMobileView] = useState<"list" | "detail">("list");
-  const [statusNote, setStatusNote] = useState("");
   const [detail, setDetail] = useState<LoadedResourceDetail | null>(null);
-  const [detailError, setDetailError] = useState<string | null>(null);
+  const [detailError, setDetailError] = useState<unknown>(null);
 
   const [createOpen, setCreateOpen] = useState(false);
   const [createExiting, setCreateExiting] = useState(false);
@@ -481,7 +480,7 @@ export function ResourceTabView({
         return;
       }
       setDetail(null);
-      setDetailError(msg);
+      setDetailError(err);
     }
   }, [bridge, kind, toast]);
 
@@ -512,7 +511,6 @@ export function ResourceTabView({
           onSelectId(null);
         }
         await onReloadResources({ keepDetail: selectedId !== id });
-        setStatusNote(t("hand.status.deleted", "已删除。"));
         toast.push({ tone: "ok", text: t("hand.status.deleted", "已删除。") });
       } catch (err) {
         toast.push({ tone: "error", text: errorText(err) });
@@ -582,7 +580,6 @@ export function ResourceTabView({
       if (kind === "mcp") onMcpSaved?.();
       if (!stillActive()) {
         await onReloadResources({ keepDetail: true });
-        setStatusNote(t("hand.status.saved", "已保存{kind}「{title}」。", { kind: kindLabel, title: saved.title }));
         return;
       }
       if (!isReducedMotionActive() && saved.sourceRect && saved.sourceRect.width > 0) {
@@ -607,7 +604,6 @@ export function ResourceTabView({
       });
       if (!stillActive()) {
         if (pendingFlipRef.current?.id === saved.id) pendingFlipRef.current = null;
-        setStatusNote(t("hand.status.saved", "已保存{kind}「{title}」。", { kind: kindLabel, title: saved.title }));
         return;
       }
       formDirtyRef.current = false;
@@ -623,7 +619,6 @@ export function ResourceTabView({
       }, 550);
       setDesktopMode((prev) => (prev === "list" ? "split" : prev));
       setMobileView("detail");
-      setStatusNote(t("hand.status.saved", "已保存{kind}「{title}」。", { kind: kindLabel, title: saved.title }));
       toast.push({
         tone: "ok",
         title: t("hand.toast.createdTitle", "{kind}已创建", { kind: kindLabel }),
@@ -641,7 +636,6 @@ export function ResourceTabView({
       if (selectedIdRef.current === saved.id) {
         await loadDetail(saved.id);
       }
-      setStatusNote(t("hand.status.updated", "已更新{kind}「{title}」。", { kind: kindLabel, title: saved.title }));
       toast.push({
         tone: "ok",
         title: t("hand.toast.updatedTitle", "{kind}已更新", { kind: kindLabel }),
@@ -800,10 +794,14 @@ export function ResourceTabView({
     }
 
     if (effectiveSelectedId) {
-      if (detailError) {
+      if (detailError != null && detailError !== "") {
         return (
           <div style={{ padding: 20 }}>
-            <Notice tone="error" text={detailError} />
+            <ActionableErrorNotice
+              error={detailError}
+              overrides={handErrorOverrides()}
+              onRetry={() => void loadDetail(effectiveSelectedId)}
+            />
           </div>
         );
       }
@@ -938,8 +936,14 @@ export function ResourceTabView({
               />
             }
             list={
-              resourceError ? (
-                <div className="hand-list-notice"><Notice tone="error" text={resourceError} /></div>
+              resourceError != null && resourceError !== "" ? (
+                <div className="hand-list-notice">
+                  <ActionableErrorNotice
+                    error={resourceError}
+                    overrides={handErrorOverrides()}
+                    onRetry={() => void onReloadResources({ keepDetail: true })}
+                  />
+                </div>
               ) : (
                 <div ref={listWrapRef} className="hand-list-wrap">
                   {kindErrors.length > 0 && (
@@ -1038,43 +1042,16 @@ export function ResourceTabView({
           />
         </div>
       </div>
-      <div className="hand-statusbar-wrap">
-        <StatusBar
-          start={
-            <>
-              <span>{`${skills.length} ${t("hand.kind.skill", "Skill")}`}</span>
-              <span>
-                {builtinMcpCount > 0
-                  ? t("hand.status.mcpWithBuiltin", "MCP {custom}（内置 {builtin}）", {
-                      custom: mcp.length,
-                      builtin: builtinMcpCount,
-                    })
-                  : `${mcp.length} ${t("hand.kind.mcp", "MCP")}`}
-              </span>
-              <span>{`${combinations.length} ${t("hand.kind.comboShort", "组合")}`}</span>
-              {statusNote && <span>{statusNote}</span>}
-            </>
-          }
-          end={<span className="hand-status-end">{t("hand.status.vaultSync", "开放目录与本机 Vault 隔离同步")}</span>}
-          clock={lastSync}
-          clockLabel={t("hand.status.syncClock", "同步时间")}
-        />
-      </div>
-      {flipGhost &&
-        typeof document !== "undefined" &&
-        createPortal(
+      {flipGhost && (
+        <PopoverPortal>
           <div
             ref={flipGhostRef}
+            className="hand-flip-ghost"
             style={{
-              position: "fixed",
               left: `${flipGhost.from.left}px`,
               top: `${flipGhost.from.top}px`,
               width: `${flipGhost.from.width}px`,
               height: `${flipGhost.from.height}px`,
-              zIndex: 2050,
-              pointerEvents: "none",
-              transformOrigin: "top left",
-              willChange: "transform, opacity",
             }}
           >
             <PaperDraftCard
@@ -1084,9 +1061,9 @@ export function ResourceTabView({
               meta={flipGhost.meta}
               style={{ position: "static", width: "100%", height: "100%" }}
             />
-          </div>,
-          document.body,
-        )}
+          </div>
+        </PopoverPortal>
+      )}
     </>
   );
 }

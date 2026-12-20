@@ -1,5 +1,5 @@
-import { useId, useMemo, useState } from "react";
-import { useUiLocale } from "@hikoo-core/ai-weaver-ui/react";
+import { useMemo } from "react";
+import { CollapsibleDocBlock, useUiLocale } from "@hikoo-core/ai-weaver-ui/react";
 import type { BuiltinMcpServerInfo } from "../hand-types.js";
 import { t } from "../i18n.js";
 
@@ -61,12 +61,11 @@ export function filterBuiltinMcps(
 export interface BuiltinMcpSectionProps {
   items: readonly BuiltinMcpServerInfo[];
   filterQuery?: string;
+  defaultOpen?: boolean;
 }
 
-export function BuiltinMcpSection({ items, filterQuery = "" }: BuiltinMcpSectionProps) {
+export function BuiltinMcpSection({ items, filterQuery = "", defaultOpen = false }: BuiltinMcpSectionProps) {
   useUiLocale();
-  const baseId = useId();
-  const [expandedNames, setExpandedNames] = useState<ReadonlySet<string>>(() => new Set());
 
   const visibleItems = useMemo(
     () => filterBuiltinMcps(items, filterQuery),
@@ -74,15 +73,6 @@ export function BuiltinMcpSection({ items, filterQuery = "" }: BuiltinMcpSection
   );
 
   if (visibleItems.length === 0) return null;
-
-  const toggleItem = (name: string) => {
-    setExpandedNames((prev) => {
-      const next = new Set(prev);
-      if (next.has(name)) next.delete(name);
-      else next.add(name);
-      return next;
-    });
-  };
 
   return (
     <section
@@ -104,89 +94,60 @@ export function BuiltinMcpSection({ items, filterQuery = "" }: BuiltinMcpSection
       <div className="hand-builtin-list" role="list">
         {visibleItems.map((item) => {
           const meta = localizedMeta(item);
-          const open = expandedNames.has(item.name);
-          const panelId = `${baseId}-${item.name}`;
           return (
-            <article
-              key={item.name}
-              className="hand-builtin-card"
-              role="listitem"
-              data-open={open ? "true" : "false"}
-            >
-              <button
-                type="button"
-                className="hand-builtin-trigger"
-                aria-expanded={open}
-                aria-controls={panelId}
-                aria-label={
-                  open
-                    ? t("hand.builtinMcp.toggleCollapse", "收起 {name} 工具清单", { name: item.name })
-                    : t("hand.builtinMcp.toggleExpand", "展开 {name} 工具清单", { name: item.name })
-                }
-                onClick={() => toggleItem(item.name)}
-              >
-                <span className="hand-builtin-row-main">
-                  <span className="hand-builtin-row-top">
-                    <code className="hand-builtin-name">{item.name}</code>
-                    <span className="hand-builtin-role-pill">{meta.role}</span>
-                  </span>
-                  <span className="hand-builtin-row-sub">
-                    <span className="hand-builtin-title">{meta.title}</span>
-                    <span className="hand-builtin-provider">
-                      {t("hand.builtinMcp.providerMeta", "来源：{plugin} v{version}", {
-                        plugin: item.providerPluginId,
-                        version: item.providerVersion,
-                      })}
+            <article key={item.name} className="hand-builtin-card" role="listitem">
+              <CollapsibleDocBlock
+                defaultOpen={defaultOpen}
+                summary={
+                  <span className="hand-builtin-row-main">
+                    <span className="hand-builtin-row-top">
+                      <code className="hand-builtin-name">{item.name}</code>
+                      <span className="hand-builtin-role-pill">{meta.role}</span>
+                    </span>
+                    <span className="hand-builtin-row-sub">
+                      <span className="hand-builtin-title">{meta.title}</span>
+                      <span className="hand-builtin-provider">
+                        {t("hand.builtinMcp.providerMeta", "来源：{plugin} v{version}", {
+                          plugin: item.providerPluginId,
+                          version: item.providerVersion,
+                        })}
+                      </span>
                     </span>
                   </span>
-                </span>
-                <span className="hand-builtin-row-end">
+                }
+                badge={
                   <span className="hand-builtin-tool-count">
                     {t("hand.builtinMcp.toolCount", "{count} 个工具", { count: item.tools.length })}
                   </span>
-                  <span className="hand-builtin-chev" aria-hidden="true">
-                    <svg viewBox="0 0 16 16">
-                      <path d="M4 6L8 10L12 6" vectorEffect="non-scaling-stroke" />
-                    </svg>
-                  </span>
-                </span>
-              </button>
-
-              <div
-                id={panelId}
-                className="hand-builtin-acc-panel"
-                data-open={open ? "true" : "false"}
-                inert={!open}
+                }
               >
-                <div className="hand-builtin-acc-inner">
-                  <div className="hand-builtin-acc-content">
-                    <p className="hand-builtin-desc">{meta.desc}</p>
-                    {item.tools.length === 0 ? (
-                      <p className="hand-builtin-empty">
-                        {t("hand.builtinMcp.emptyTools", "当前未声明工具。")}
-                      </p>
-                    ) : (
-                      <ul className="hand-builtin-tool-list">
-                        {item.tools.map((tool) => (
-                          <li key={tool.name} className="hand-builtin-tool-item">
-                            <div className="hand-builtin-tool-head">
-                              <code className="hand-builtin-tool-name">{tool.name}</code>
-                              {tool.readOnly && (
-                                <span className="hand-builtin-ro-tag">
-                                  {t("hand.builtinMcp.toolReadOnly", "只读")}
-                                </span>
-                              )}
-                            </div>
-                            {tool.description && (
-                              <p className="hand-builtin-tool-desc">{tool.description}</p>
+                <div className="hand-builtin-acc-content">
+                  <p className="hand-builtin-desc">{meta.desc}</p>
+                  {item.tools.length === 0 ? (
+                    <p className="hand-builtin-empty">
+                      {t("hand.builtinMcp.emptyTools", "当前未声明工具。")}
+                    </p>
+                  ) : (
+                    <ul className="hand-builtin-tool-list">
+                      {item.tools.map((tool) => (
+                        <li key={tool.name} className="hand-builtin-tool-item">
+                          <div className="hand-builtin-tool-head">
+                            <code className="hand-builtin-tool-name">{tool.name}</code>
+                            {tool.readOnly && (
+                              <span className="hand-builtin-ro-tag">
+                                {t("hand.builtinMcp.toolReadOnly", "只读")}
+                              </span>
                             )}
-                          </li>
-                        ))}
-                      </ul>
-                    )}
-                  </div>
+                          </div>
+                          {tool.description && (
+                            <p className="hand-builtin-tool-desc">{tool.description}</p>
+                          )}
+                        </li>
+                      ))}
+                    </ul>
+                  )}
                 </div>
-              </div>
+              </CollapsibleDocBlock>
             </article>
           );
         })}

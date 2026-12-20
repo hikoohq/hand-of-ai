@@ -1,5 +1,6 @@
 import { test, type TestContext } from "node:test";
 import { strict as assert } from "node:assert";
+import { realpathSync } from "node:fs";
 import { lstat, mkdir, mkdtemp, readdir, readFile, rm, symlink, unlink, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
@@ -327,6 +328,28 @@ test("Skill imports seed sidecar tags and later edits keep them", async (t) => {
   const doc = JSON.parse(await readFile(join(home, "skills", id, ".hikoo-skill.json"), "utf8"));
   assert.deepEqual([tagWrites.length, doc.tags, doc.userTags, doc.categories], [1, undefined, undefined, undefined]);
 });
+test("Skill import resolves a symlinked parent and rejects links outside the real source", async t => {
+  const { home, ui } = await setup(t);
+  const parent = join(home, "source"), alias = join(home, "source-link");
+  const source = join(parent, "review"), outside = join(parent, "review-neighbor");
+  await mkdir(source, { recursive: true });
+  await mkdir(outside);
+  await symlink(realpathSync(parent), alias, "junction");
+  const markdown = "---\nname: Review\ndescription: Review notes\n---\n";
+  await writeFile(join(source, "SKILL.md"), markdown);
+  await writeFile(join(outside, "note.txt"), "outside");
+
+  const path = join(alias, "review");
+  assert.equal(realpathSync(path), realpathSync(source));
+  const importSkill = (id: string) => ui("skills.import", { id, source: "directory", path });
+  await importSkill("review");
+  assert.equal(await readFile(join(home, "skills", "review", "SKILL.md"), "utf8"), markdown);
+
+  await symlink(realpathSync(outside), join(source, "references"), "junction");
+  await assert.rejects(importSkill("escaped"), { code: "INVALID_ARGUMENT" });
+  await assert.rejects(lstat(join(home, "skills", "escaped")), { code: "ENOENT" });
+});
+
 test("Market Skill updates preserve nested private sidecars", async t => {
   const { home, methods, ui } = await setup(t);
   const id = "review", market = { callerKind: "plugin", callerId: "hikoo.market", callerPrivileges: ["market"] } as const;

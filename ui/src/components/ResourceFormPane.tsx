@@ -13,10 +13,12 @@ import {
   Select,
   UserTagEditor,
   focusFormField,
+  usePageDraftState,
   usePaperToast,
   useUiBridge,
   useUiLocale,
   validateHikooIdInput,
+  type PageSaveValidationIssue,
 } from "@hikoo-core/ai-weaver-ui/react";
 import { shouldIgnoreFormEsc, type DraftPreview } from "../draft-motion.js";
 import {
@@ -48,6 +50,15 @@ export interface FormSavedMeta {
   sourceRect: DOMRect | null;
 }
 
+interface SkillFormDraft {
+  sourceMode: "directory" | "content";
+  dirPath: string;
+  name: string;
+  targetId: string;
+  userTags: string[];
+  content: string;
+}
+
 export function SkillFormPane({
   existing,
   allTags,
@@ -76,14 +87,23 @@ export function SkillFormPane({
   const shellRef = useRef<HTMLDivElement | null>(null);
   const inspectSeqRef = useRef(0);
 
-  const [sourceMode, setSourceMode] = useState<"directory" | "content">(existing ? "content" : "directory");
-  const [dirPath, setDirPath] = useState("");
-  const [name, setName] = useState(existing?.name ?? "");
-  const [targetId, setTargetId] = useState(existing?.targetId ?? "");
+  const serverSnapshot = useMemo<SkillFormDraft>(
+    () => ({
+      sourceMode: existing ? "content" : "directory",
+      dirPath: "",
+      name: existing?.name ?? "",
+      targetId: existing?.targetId ?? "",
+      userTags: [],
+      content: existing?.content ?? "",
+    }),
+    [existing],
+  );
+  const pageDraft = usePageDraftState<SkillFormDraft>(serverSnapshot, {
+    entityKey: existing?.id ?? "__create_skill__",
+  });
+  const { sourceMode, dirPath, name, targetId, userTags, content } = pageDraft.draft;
   const targetIdRef = useRef(targetId);
   targetIdRef.current = targetId;
-  const [userTags, setUserTags] = useState<string[]>([]);
-  const [content, setContent] = useState(existing?.content ?? "");
   const [inspectNote, setInspectNote] = useState("");
   const [inspectTick, setInspectTick] = useState(0);
   const [submitAttempted, setSubmitAttempted] = useState(false);
@@ -100,12 +120,6 @@ export function SkillFormPane({
 
   useEffect(() => {
     inspectSeqRef.current += 1;
-    setSourceMode(existing ? "content" : "directory");
-    setDirPath("");
-    setName(existing?.name ?? "");
-    setTargetId(existing?.targetId ?? "");
-    setUserTags([]);
-    setContent(existing?.content ?? "");
     setInspectNote("");
     setInspectTick(0);
     setSubmitAttempted(false);
@@ -117,12 +131,7 @@ export function SkillFormPane({
     setSubmitError(null);
   }, [content, dirPath, name, sourceMode, targetId, userTags]);
 
-  const dirty = useMemo(() => {
-    if (existing) {
-      return name !== existing.name || targetId !== existing.targetId || content !== existing.content;
-    }
-    return Boolean(dirPath.trim() || name.trim() || targetId.trim() || content.trim() || userTags.length > 0);
-  }, [content, dirPath, existing, name, targetId, userTags.length]);
+  const dirty = pageDraft.dirty;
 
   useEffect(() => {
     onDirtyChange(dirty);
@@ -161,9 +170,12 @@ export function SkillFormPane({
         bytes: info.totalBytes,
       });
       setInspectNote(note);
-      setName((prev) => (prev.trim() ? prev : info.name));
+      pageDraft.setDraft((prev) => ({
+        ...prev,
+        name: prev.name.trim() ? prev.name : info.name,
+        targetId: prev.targetId.trim() ? prev.targetId : info.targetId,
+      }));
       if (!targetIdRef.current.trim()) {
-        setTargetId(info.targetId);
         setInspectTick((n) => n + 1);
       }
       toast.push(
@@ -177,6 +189,49 @@ export function SkillFormPane({
       toast.push({ tone: "error", text: errorText(err) });
     }
   };
+
+  const skillIdCheck = useMemo(
+    () =>
+      validateHikooIdInput(targetId, {
+        required: false,
+        existingIds: existing ? undefined : existingIds,
+      }),
+    [existing, existingIds, targetId],
+  );
+
+  const validationIssues = useMemo<PageSaveValidationIssue[]>(() => {
+    void locale;
+    const list: PageSaveValidationIssue[] = [];
+    if (!existing && sourceMode === "directory" && !dirPath.trim()) {
+      list.push({
+        fieldId: `${idPrefix}-path`,
+        label: t("hand.form.skillDir", "Skill 目录（含 SKILL.md）"),
+        message: t("hand.val.dirRequired", "请选择或输入本地 Skill 目录。"),
+      });
+    }
+    if ((existing || sourceMode === "content") && !name.trim()) {
+      list.push({
+        fieldId: `${idPrefix}-name`,
+        label: t("hand.form.name", "名称"),
+        message: t("hand.val.nameRequired", "请输入名称。"),
+      });
+    }
+    if (!skillIdCheck.valid) {
+      list.push({
+        fieldId: `${idPrefix}-target`,
+        label: t("hand.form.targetIdOpt", "工具标识（可选）"),
+        message: skillIdCheck.message,
+      });
+    }
+    if ((existing || sourceMode === "content") && !content.trim()) {
+      list.push({
+        fieldId: `${idPrefix}-content`,
+        label: t("hand.form.skillBody", "SKILL.md 正文内容"),
+        message: t("hand.val.contentRequired", "请输入 SKILL.md 正文内容。"),
+      });
+    }
+    return list;
+  }, [content, dirPath, existing, idPrefix, locale, name, skillIdCheck, sourceMode]);
 
   const skillDirError =
     submitAttempted && !existing && sourceMode === "directory" && !dirPath.trim()
@@ -336,7 +391,7 @@ export function SkillFormPane({
                   ariaLabel={t("hand.form.importMode", "导入方式")}
                   options={sourceOptions}
                   value={sourceMode}
-                  onChange={(v) => setSourceMode(v === "content" ? "content" : "directory")}
+                  onChange={(v) => pageDraft.patchDraft({ sourceMode: v === "content" ? "content" : "directory" })}
                 />
               </Field>
             )}
@@ -351,6 +406,7 @@ export function SkillFormPane({
                     </>
                   }
                   htmlFor={`${idPrefix}-path`}
+                  fieldId={`${idPrefix}-path`}
                   required
                   error={skillDirError}
                   reserveMessageSlot
@@ -365,7 +421,7 @@ export function SkillFormPane({
                     chooseLabel={t("hand.form.chooseDir", "选择目录…")}
                     onChange={(next) => {
                       inspectSeqRef.current += 1;
-                      setDirPath(next);
+                      pageDraft.patchDraft({ dirPath: next });
                       setInspectNote("");
                     }}
                     onPick={(chosen) => {
@@ -385,6 +441,7 @@ export function SkillFormPane({
               <Field
                 label={existing ? t("hand.form.displayName", "显示名称") : t("hand.form.displayNameAuto", "显示名称（目录导入可留空自动识别）")}
                 htmlFor={`${idPrefix}-name`}
+                fieldId={`${idPrefix}-name`}
                 required={Boolean(existing) || sourceMode === "content"}
                 error={skillNameError}
                 reserveMessageSlot
@@ -396,7 +453,7 @@ export function SkillFormPane({
                   value={name}
                   aria-invalid={Boolean(skillNameError) || undefined}
                   placeholder="code-review"
-                  onChange={(e) => setName(e.target.value)}
+                  onChange={(e) => pageDraft.patchDraft({ name: e.target.value })}
                 />
               </Field>
               <ResourceIdField
@@ -409,7 +466,7 @@ export function SkillFormPane({
                   </>
                 }
                 value={targetId}
-                onChange={setTargetId}
+                onChange={(next) => pageDraft.patchDraft({ targetId: next })}
                 sourceName={existing ? undefined : name}
                 fallbackPrefix="skill"
                 existingIds={existing ? undefined : existingIds}
@@ -425,7 +482,7 @@ export function SkillFormPane({
                 label={t("hand.form.myTagsDraft", "我的标签（选填，随主保存写入）")}
                 userTags={userTags}
                 suggestions={allTags}
-                onChange={setUserTags}
+                onChange={(next) => pageDraft.patchDraft({ userTags: next })}
               />
             )}
 
@@ -438,6 +495,7 @@ export function SkillFormPane({
                   </>
                 }
                 htmlFor={`${idPrefix}-content`}
+                fieldId={`${idPrefix}-content`}
                 required
                 error={skillContentError}
                 reserveMessageSlot
@@ -450,7 +508,7 @@ export function SkillFormPane({
                   value={content}
                   aria-invalid={Boolean(skillContentError) || undefined}
                   placeholder={"---\nname: my-skill\ndescription: Short summary\n---\n# Guide"}
-                  onChange={(event) => setContent(event.target.value)}
+                  onChange={(event) => pageDraft.patchDraft({ content: event.target.value })}
                 />
               </Field>
             )}
@@ -463,14 +521,30 @@ export function SkillFormPane({
         dirty={dirty}
         saving={busy}
         canSave={!busy}
+        validationIssues={validationIssues}
+        changeToken={pageDraft.changeToken}
         errorText={submitError}
         saveLabel={existing ? t("hand.action.saveChanges", "保存修改") : t("hand.action.importToLib", "导入到资源库")}
         cancelLabel={t("hand.action.cancel", "取消")}
         onCancel={onCancel}
+        onReset={existing ? () => pageDraft.reset() : undefined}
         onSave={() => void handleSubmit()}
       />
     </div>
   );
+}
+
+interface McpFormDraft {
+  name: string;
+  targetId: string;
+  userTags: string[];
+  transport: "stdio" | "http" | "sse";
+  command: string;
+  cwd: string;
+  argsText: string;
+  envText: string;
+  url: string;
+  headersText: string;
 }
 
 export function McpFormPane({
@@ -505,16 +579,25 @@ export function McpFormPane({
   const initEnv = (existing?.env ?? []).filter((r) => r.secret !== false).map((r) => r.key).join("\n");
   const initHeaders = (existing?.headers ?? []).filter((r) => r.secret !== false).map((r) => r.key).join("\n");
 
-  const [name, setName] = useState(existing?.name ?? "");
-  const [targetId, setTargetId] = useState(existing?.targetId ?? "");
-  const [userTags, setUserTags] = useState<string[]>([]);
-  const [transport, setTransport] = useState<"stdio" | "http" | "sse">(existing?.transport ?? "stdio");
-  const [command, setCommand] = useState(existing?.command ?? "");
-  const [cwd, setCwd] = useState(existing?.cwd ?? "");
-  const [argsText, setArgsText] = useState(initArgs);
-  const [envText, setEnvText] = useState(initEnv);
-  const [url, setUrl] = useState(existing?.url ?? "");
-  const [headersText, setHeadersText] = useState(initHeaders);
+  const serverSnapshot = useMemo<McpFormDraft>(
+    () => ({
+      name: existing?.name ?? "",
+      targetId: existing?.targetId ?? "",
+      userTags: [],
+      transport: existing?.transport ?? "stdio",
+      command: existing?.command ?? "",
+      cwd: existing?.cwd ?? "",
+      argsText: initArgs,
+      envText: initEnv,
+      url: existing?.url ?? "",
+      headersText: initHeaders,
+    }),
+    [existing, initArgs, initEnv, initHeaders],
+  );
+  const pageDraft = usePageDraftState<McpFormDraft>(serverSnapshot, {
+    entityKey: existing?.id ?? "__create_mcp__",
+  });
+  const { name, targetId, userTags, transport, command, cwd, argsText, envText, url, headersText } = pageDraft.draft;
   const [secretDrafts, setSecretDrafts] = useState<Record<string, string>>({});
   const [showDraftPlain, setShowDraftPlain] = useState<Record<string, boolean>>({});
   const [submitAttempted, setSubmitAttempted] = useState(false);
@@ -537,16 +620,6 @@ export function McpFormPane({
   }, []);
 
   useEffect(() => {
-    setName(existing?.name ?? "");
-    setTargetId(existing?.targetId ?? "");
-    setUserTags([]);
-    setTransport(existing?.transport ?? "stdio");
-    setCommand(existing?.command ?? "");
-    setCwd(existing?.cwd ?? "");
-    setArgsText((existing?.args ?? []).join("\n"));
-    setEnvText((existing?.env ?? []).filter((r) => r.secret !== false).map((r) => r.key).join("\n"));
-    setUrl(existing?.url ?? "");
-    setHeadersText((existing?.headers ?? []).filter((r) => r.secret !== false).map((r) => r.key).join("\n"));
     clearSecrets();
     setSubmitAttempted(false);
     setSubmitError(null);
@@ -570,34 +643,7 @@ export function McpFormPane({
   );
 
   const hasSecretDraft = Object.values(secretDrafts).some((v) => v.length > 0);
-  const dirty = useMemo(() => {
-    if (existing) {
-      return (
-        name !== existing.name ||
-        targetId !== existing.targetId ||
-        transport !== existing.transport ||
-        command !== (existing.command ?? "") ||
-        cwd !== (existing.cwd ?? "") ||
-        argsText !== initArgs ||
-        envText !== initEnv ||
-        url !== (existing.url ?? "") ||
-        headersText !== initHeaders ||
-        hasSecretDraft
-      );
-    }
-    return Boolean(
-      name.trim() ||
-        targetId.trim() ||
-        command.trim() ||
-        cwd.trim() ||
-        argsText.trim() ||
-        envText.trim() ||
-        url.trim() ||
-        headersText.trim() ||
-        userTags.length > 0 ||
-        hasSecretDraft,
-    );
-  }, [argsText, command, cwd, envText, existing, hasSecretDraft, headersText, initArgs, initEnv, initHeaders, name, targetId, transport, url, userTags.length]);
+  const dirty = pageDraft.dirty || hasSecretDraft;
 
   useEffect(() => {
     onDirtyChange(dirty);
@@ -653,6 +699,59 @@ export function McpFormPane({
       return errorText(err);
     }
   }, [envText, headersText, transport]);
+
+  const mcpIdCheck = useMemo(
+    () =>
+      validateHikooIdInput(targetId, {
+        required: false,
+        existingIds: existing ? undefined : existingIds,
+      }),
+    [existing, existingIds, targetId],
+  );
+
+  const validationIssues = useMemo<PageSaveValidationIssue[]>(() => {
+    void locale;
+    const list: PageSaveValidationIssue[] = [];
+    if (!name.trim()) {
+      list.push({
+        fieldId: `${idPrefix}-name`,
+        label: t("hand.form.name", "名称"),
+        message: t("hand.val.nameRequired", "请输入名称。"),
+      });
+    }
+    if (!mcpIdCheck.valid) {
+      list.push({
+        fieldId: `${idPrefix}-target`,
+        label: t("hand.form.targetIdOpt", "工具标识（可选）"),
+        message: mcpIdCheck.message,
+      });
+    }
+    if (transport === "stdio" && !command.trim()) {
+      list.push({
+        fieldId: `${idPrefix}-cmd`,
+        label: t("hand.form.command", "可执行命令"),
+        message: t("hand.val.commandRequired", "请输入可执行命令。"),
+      });
+    }
+    if (transport !== "stdio" && !url.trim()) {
+      list.push({
+        fieldId: `${idPrefix}-url`,
+        label: t("hand.form.url", "服务地址 URL"),
+        message: t("hand.val.urlRequired", "请输入服务地址 URL。"),
+      });
+    }
+    if (mcpCredKeyError) {
+      list.push({
+        fieldId: transport === "stdio" ? `${idPrefix}-env` : `${idPrefix}-headers`,
+        label:
+          transport === "stdio"
+            ? t("hand.form.envKeys", "Vault 环境变量键名（每行一个）")
+            : t("hand.form.headerKeys", "需要 Vault 注入的请求头键名（每行一个）"),
+        message: mcpCredKeyError,
+      });
+    }
+    return list;
+  }, [command, idPrefix, locale, mcpCredKeyError, mcpIdCheck, name, transport, url]);
 
   const handleSubmit = async () => {
     if (!bridge || busy) return;
@@ -792,6 +891,7 @@ export function McpFormPane({
               <Field
                 label={t("hand.form.name", "名称")}
                 htmlFor={`${idPrefix}-name`}
+                fieldId={`${idPrefix}-name`}
                 required
                 error={mcpNameError}
                 reserveMessageSlot
@@ -803,7 +903,7 @@ export function McpFormPane({
                   value={name}
                   aria-invalid={Boolean(mcpNameError) || undefined}
                   placeholder="GitHub MCP"
-                  onChange={(e) => setName(e.target.value)}
+                  onChange={(e) => pageDraft.patchDraft({ name: e.target.value })}
                 />
               </Field>
               <ResourceIdField
@@ -821,7 +921,7 @@ export function McpFormPane({
                   </>
                 }
                 value={targetId}
-                onChange={setTargetId}
+                onChange={(next) => pageDraft.patchDraft({ targetId: next })}
                 sourceName={existing ? undefined : name}
                 fallbackPrefix="mcp"
                 existingIds={existing ? undefined : existingIds}
@@ -835,7 +935,7 @@ export function McpFormPane({
                   ariaLabel={t("hand.form.transport", "传输方式")}
                   options={transportOptions}
                   value={transport}
-                  onChange={(v) => setTransport(v === "http" || v === "sse" ? v : "stdio")}
+                  onChange={(v) => pageDraft.patchDraft({ transport: v === "http" || v === "sse" ? v : "stdio" })}
                 />
               </Field>
             </div>
@@ -846,7 +946,7 @@ export function McpFormPane({
                 label={t("hand.form.myTagsDraft", "我的标签（选填，随主保存写入）")}
                 userTags={userTags}
                 suggestions={allTags}
-                onChange={setUserTags}
+                onChange={(next) => pageDraft.patchDraft({ userTags: next })}
               />
             )}
 
@@ -856,6 +956,7 @@ export function McpFormPane({
                   <Field
                     label={t("hand.form.command", "可执行命令")}
                     htmlFor={`${idPrefix}-cmd`}
+                    fieldId={`${idPrefix}-cmd`}
                     required
                     error={mcpCommandError}
                     reserveMessageSlot
@@ -867,14 +968,14 @@ export function McpFormPane({
                       value={command}
                       aria-invalid={Boolean(mcpCommandError) || undefined}
                       placeholder="npx / /usr/local/bin/mcp-server"
-                      onChange={(e) => setCommand(e.target.value)}
+                      onChange={(e) => pageDraft.patchDraft({ command: e.target.value })}
                     />
                   </Field>
                   <McpCwdField
                     id={`${idPrefix}-cwd`}
                     name="cwd"
                     value={cwd}
-                    onChange={setCwd}
+                    onChange={(next) => pageDraft.patchDraft({ cwd: next })}
                   />
                 </div>
                 <div className="sp-form-row">
@@ -886,12 +987,13 @@ export function McpFormPane({
                       rows={3}
                       value={argsText}
                       placeholder={"-y\n@modelcontextprotocol/server-filesystem"}
-                      onChange={(e) => setArgsText(e.target.value)}
+                      onChange={(e) => pageDraft.patchDraft({ argsText: e.target.value })}
                     />
                   </Field>
                   <Field
                     label={t("hand.form.envKeys", "Vault 环境变量键名（每行一个）")}
                     htmlFor={`${idPrefix}-env`}
+                    fieldId={`${idPrefix}-env`}
                     error={mcpCredKeyError}
                     reserveMessageSlot
                   >
@@ -903,7 +1005,7 @@ export function McpFormPane({
                       value={envText}
                       aria-invalid={Boolean(mcpCredKeyError) || undefined}
                       placeholder="GITHUB_TOKEN"
-                      onChange={(e) => setEnvText(e.target.value)}
+                      onChange={(e) => pageDraft.patchDraft({ envText: e.target.value })}
                     />
                   </Field>
                 </div>
@@ -913,6 +1015,7 @@ export function McpFormPane({
                 <Field
                   label={t("hand.form.url", "服务地址 URL")}
                   htmlFor={`${idPrefix}-url`}
+                  fieldId={`${idPrefix}-url`}
                   required
                   error={mcpUrlError}
                   reserveMessageSlot
@@ -924,12 +1027,13 @@ export function McpFormPane({
                     value={url}
                     aria-invalid={Boolean(mcpUrlError) || undefined}
                     placeholder="https://example.com/mcp"
-                    onChange={(e) => setUrl(e.target.value)}
+                    onChange={(e) => pageDraft.patchDraft({ url: e.target.value })}
                   />
                 </Field>
                 <Field
                   label={t("hand.form.headerKeys", "需要 Vault 注入的请求头键名（每行一个）")}
                   htmlFor={`${idPrefix}-headers`}
+                  fieldId={`${idPrefix}-headers`}
                   error={mcpCredKeyError}
                   reserveMessageSlot
                 >
@@ -941,7 +1045,7 @@ export function McpFormPane({
                     value={headersText}
                     aria-invalid={Boolean(mcpCredKeyError) || undefined}
                     placeholder="Authorization"
-                    onChange={(e) => setHeadersText(e.target.value)}
+                    onChange={(e) => pageDraft.patchDraft({ headersText: e.target.value })}
                   />
                 </Field>
               </div>
@@ -1011,14 +1115,31 @@ export function McpFormPane({
         dirty={dirty}
         saving={busy}
         canSave={!busy}
+        validationIssues={validationIssues}
+        changeToken={pageDraft.changeToken}
         errorText={submitError}
         saveLabel={existing ? t("hand.action.saveChanges", "保存修改") : t("hand.action.saveMcp", "保存 MCP")}
         cancelLabel={t("hand.action.cancel", "取消")}
         onCancel={onCancel}
+        onReset={
+          existing
+            ? () => {
+                clearSecrets();
+                pageDraft.reset();
+              }
+            : undefined
+        }
         onSave={() => void handleSubmit()}
       />
     </div>
   );
+}
+
+interface ComboFormDraft {
+  name: string;
+  description: string;
+  userTags: string[];
+  chosen: string[];
 }
 
 export function CombinationFormPane({
@@ -1057,21 +1178,26 @@ export function CombinationFormPane({
     [existing],
   );
 
-  const [name, setName] = useState(existing?.name ?? "");
-  const [description, setDescription] = useState(existing?.description ?? "");
-  const [userTags, setUserTags] = useState<string[]>([]);
+  const serverSnapshot = useMemo<ComboFormDraft>(
+    () => ({
+      name: existing?.name ?? "",
+      description: existing?.description ?? "",
+      userTags: [],
+      chosen: initialChosen,
+    }),
+    [existing, initialChosen],
+  );
+  const pageDraft = usePageDraftState<ComboFormDraft>(serverSnapshot, {
+    entityKey: existing?.id ?? "__create_combo__",
+  });
+  const { name, description, userTags, chosen } = pageDraft.draft;
   const [filterText, setFilterText] = useState("");
-  const [chosen, setChosen] = useState<string[]>(initialChosen);
   const [submitAttempted, setSubmitAttempted] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
-    setName(existing?.name ?? "");
-    setDescription(existing?.description ?? "");
-    setUserTags([]);
     setFilterText("");
-    setChosen((existing?.items ?? []).map((r) => `${r.collection}|${r.id}`));
     setSubmitAttempted(false);
     setSubmitError(null);
     setBusy(false);
@@ -1081,14 +1207,7 @@ export function CombinationFormPane({
     setSubmitError(null);
   }, [chosen, description, name, userTags]);
 
-  const dirty = useMemo(() => {
-    if (existing) {
-      const sameChosen =
-        chosen.length === initialChosen.length && chosen.every((k, idx) => k === initialChosen[idx]);
-      return name !== existing.name || description !== (existing.description ?? "") || !sameChosen;
-    }
-    return Boolean(name.trim() || description.trim() || chosen.length > 0 || userTags.length > 0);
-  }, [chosen, description, existing, initialChosen, name, userTags.length]);
+  const dirty = pageDraft.dirty;
 
   useEffect(() => {
     onDirtyChange(dirty);
@@ -1121,10 +1240,36 @@ export function CombinationFormPane({
   const chosenSet = useMemo(() => new Set(chosen), [chosen]);
 
   const toggleItem = (key: string, checked: boolean) => {
-    setChosen((prev) => (checked ? (prev.includes(key) ? prev : [...prev, key]) : prev.filter((k) => k !== key)));
+    pageDraft.setDraft((prev) => ({
+      ...prev,
+      chosen: checked
+        ? prev.chosen.includes(key)
+          ? prev.chosen
+          : [...prev.chosen, key]
+        : prev.chosen.filter((k) => k !== key),
+    }));
   };
 
   const comboNameError = submitAttempted && !name.trim() ? t("hand.val.nameRequired", "请输入名称。") : undefined;
+  const validationIssues = useMemo<PageSaveValidationIssue[]>(() => {
+    void locale;
+    const list: PageSaveValidationIssue[] = [];
+    if (!name.trim()) {
+      list.push({
+        fieldId: `${idPrefix}-name`,
+        label: t("hand.form.comboName", "组合名称"),
+        message: t("hand.val.nameRequired", "请输入名称。"),
+      });
+    }
+    if (chosen.length === 0) {
+      list.push({
+        fieldId: `${idPrefix}-tools-filter`,
+        label: t("hand.form.comboPickTools", "选择包含的工具"),
+        message: t("hand.form.comboNeedOne", "请至少选择一项 Skill 或 MCP。"),
+      });
+    }
+    return list;
+  }, [chosen.length, idPrefix, locale, name]);
 
   const handleSubmit = async () => {
     if (!bridge || busy) return;
@@ -1236,6 +1381,7 @@ export function CombinationFormPane({
               <Field
                 label={t("hand.form.comboName", "组合名称")}
                 htmlFor={`${idPrefix}-name`}
+                fieldId={`${idPrefix}-name`}
                 required
                 error={comboNameError}
                 reserveMessageSlot
@@ -1247,7 +1393,7 @@ export function CombinationFormPane({
                   value={name}
                   aria-invalid={Boolean(comboNameError) || undefined}
                   placeholder="Frontend Toolkit"
-                  onChange={(event) => setName(event.target.value)}
+                  onChange={(event) => pageDraft.patchDraft({ name: event.target.value })}
                 />
               </Field>
               <Field label={t("hand.form.comboDesc", "说明（可选）")} htmlFor={`${idPrefix}-desc`}>
@@ -1257,7 +1403,7 @@ export function CombinationFormPane({
                   name="description"
                   value={description}
                   placeholder={t("hand.detail.propDesc", "组合说明")}
-                  onChange={(event) => setDescription(event.target.value)}
+                  onChange={(event) => pageDraft.patchDraft({ description: event.target.value })}
                 />
               </Field>
             </div>
@@ -1268,17 +1414,18 @@ export function CombinationFormPane({
                 label={t("hand.form.myTagsDraft", "我的标签（选填，随主保存写入）")}
                 userTags={userTags}
                 suggestions={allTags}
-                onChange={setUserTags}
+                onChange={(next) => pageDraft.patchDraft({ userTags: next })}
               />
             )}
 
-            <div className="sp-field is-required">
+            <div className="sp-field is-required" data-field-id={`${idPrefix}-tools-filter`}>
               <div className="hand-checklist-head">
                 <span className="sp-field-label">{t("hand.form.comboPickTools", "选择包含的工具")}</span>
                 <span className="sp-meta">{t("hand.form.comboSelected", "已选 {count} 项", { count: chosen.length })}</span>
               </div>
               <div className="hand-checklist-wrap">
                 <input
+                  id={`${idPrefix}-tools-filter`}
                   className="sp-input"
                   type="search"
                   value={filterText}
@@ -1372,10 +1519,13 @@ export function CombinationFormPane({
         dirty={dirty}
         saving={busy}
         canSave={!busy}
+        validationIssues={validationIssues}
+        changeToken={pageDraft.changeToken}
         errorText={submitError}
         saveLabel={t("hand.action.saveCombo", "保存组合")}
         cancelLabel={t("hand.action.cancel", "取消")}
         onCancel={onCancel}
+        onReset={existing ? () => pageDraft.reset() : undefined}
         onSave={() => void handleSubmit()}
       />
     </div>

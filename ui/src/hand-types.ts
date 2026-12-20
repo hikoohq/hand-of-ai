@@ -5,7 +5,12 @@ import {
   type BuiltinMcpToolInfo,
   type MarketProvenance,
 } from "@hikoo-core/ai-law-contracts";
-import { extractMarketCategories, formatMarketSourceLabel, formatVortexError } from "@hikoo-core/ai-weaver-ui/react";
+import {
+  extractMarketCategories,
+  formatMarketSourceLabel,
+  formatVortexError,
+  type VortexErrorOverrides,
+} from "@hikoo-core/ai-weaver-ui/react";
 import type {
   CatalogErrorEntry,
   CatalogItem,
@@ -64,13 +69,14 @@ export interface ConfirmRequest {
   onConfirm: () => Promise<void> | void;
 }
 
-export function errorText(err: unknown): string {
-  const details = (err as { details?: Record<string, unknown> } | null | undefined)?.details;
-  const detailCode = typeof details?.code === "string" ? details.code : "";
-  if (detailCode === "HARNESS_ASSET_READONLY") return t("hand.err.harnessReadonly", "Harness 原生资源为只读，请在来源引擎中编辑，无法直接修改或发布。");
-  if (detailCode === "UPSTREAM_CHANGED") return t("hand.err.upstreamChanged", "上游已在预览后更新，请重新打开对比后再确认。");
-  if (detailCode === "INVALID_MCP_CWD") return t("hand.err.invalidMcpCwd", "工作目录必须是绝对路径（例如 /path/to/dir 或 ~/path/to/dir）。");
-  return formatVortexError(err, {
+export function handErrorOverrides(): VortexErrorOverrides {
+  return {
+    HARNESS_ASSET_READONLY: () =>
+      t("hand.err.harnessReadonly", "Harness 原生资源为只读，请在来源引擎中编辑，无法直接修改或发布。"),
+    UPSTREAM_CHANGED: () =>
+      t("hand.err.upstreamChanged", "上游已在预览后更新，请重新打开对比后再确认。"),
+    INVALID_MCP_CWD: () =>
+      t("hand.err.invalidMcpCwd", "工作目录必须是绝对路径（例如 /path/to/dir 或 ~/path/to/dir）。"),
     MCP_ID_EXISTS: (e) => {
       const id = typeof e?.details?.id === "string" ? e.details.id.trim() : "";
       return id
@@ -87,7 +93,11 @@ export function errorText(err: unknown): string {
         ? t("hand.err.skillSymlinkEscapeNamed", "Skill 导入失败，文件「{name}」链接到了 Skill 目录之外。请移除该快捷方式/软链接，或把真实文件放进目录后重试。", { name })
         : t("hand.err.skillSymlinkEscape", "Skill 导入失败，目录中存在指向外部的快捷方式/软链接。请移除该软链接，或把真实文件放进目录后重试。");
     },
-  });
+  };
+}
+
+export function errorText(err: unknown): string {
+  return formatVortexError(err, handErrorOverrides());
 }
 
 export function credentialKeys(raw: string): string[] {

@@ -11,8 +11,10 @@ import {
   PaperToastProvider,
   ProgressiveGuidePanel,
   StandaloneSettingsPanel,
+  SubPageShell,
   useHostSurface,
   usePaperToast,
+  usePersistedSubView,
   useProgressiveGuideState,
   useUiBridge,
   useUiEvent,
@@ -42,6 +44,9 @@ import {
 } from "./hand-types.js";
 
 type HandTabId = "skill" | "mcp" | "combinations" | "consumers" | "identities" | "cli-workbench" | "settings";
+type HandMarketView = "none" | "skill" | "mcp";
+const HAND_TABS: readonly HandTabId[] = ["skill", "mcp", "combinations", "consumers", "identities", "cli-workbench", "settings"];
+const HAND_MARKET_VIEWS: readonly HandMarketView[] = ["none", "skill", "mcp"];
 
 const TAB_FOR_KIND: Record<ResourceKind, HandTabId> = {
   skill: "skill",
@@ -90,14 +95,14 @@ function HandAppInner() {
   const { preferences } = useUiPreferences();
   const toast = usePaperToast();
 
-  const [tab, setTab] = useState<HandTabId>("skill");
-  const [marketOpenKind, setMarketOpenKind] = useState<"skill" | "mcp" | null>(null);
+  const [tab, setTab] = usePersistedSubView<HandTabId>("hikoo.subview.hand.tab", HAND_TABS, "skill");
+  const [marketOpenKind, setMarketOpenKind] = usePersistedSubView<HandMarketView>("hikoo.subview.hand.market", HAND_MARKET_VIEWS, "none");
   const [skills, setSkills] = useState<CatalogItem[]>([]);
   const [mcp, setMcp] = useState<CatalogItem[]>([]);
   const [builtinMcps, setBuiltinMcps] = useState<BuiltinMcpServerInfo[]>([]);
   const [combinations, setCombinations] = useState<CombinationRecord[]>([]);
   const [catalogErrors, setCatalogErrors] = useState<CatalogErrorEntry[]>([]);
-  const [resourceError, setResourceError] = useState("");
+  const [resourceError, setResourceError] = useState<unknown>(null);
   const [resourcesLoading, setResourcesLoading] = useState(true);
   const [lastSync, setLastSync] = useState<Date | null>(null);
 
@@ -217,7 +222,7 @@ function HandAppInner() {
         pendingSelectedRef.current = { selection: options.nextSelected, canSelect: options.canSelectNext };
       }
       const seq = ++resourceLoadSeqRef.current;
-      setResourceError("");
+      setResourceError(null);
       if (!hasLoadedResourcesRef.current) setResourcesLoading(true);
       try {
         const [skillSettled, mcpSettled, comboSettled, builtinSettled] = await Promise.allSettled([
@@ -228,6 +233,7 @@ function HandAppInner() {
         ]);
         if (seq !== resourceLoadSeqRef.current) return;
         const loadFailures: string[] = [];
+        const rejectedReasons: unknown[] = [];
         const nextSkills = skillSettled.status === "fulfilled" ? skillSettled.value.items : null;
         const nextMcp = mcpSettled.status === "fulfilled" ? mcpSettled.value.items : null;
         const nextCombos = comboSettled.status === "fulfilled" ? (comboSettled.value.combinations ?? []) : null;
@@ -235,9 +241,18 @@ function HandAppInner() {
           builtinSettled.status === "fulfilled" && Array.isArray(builtinSettled.value?.items)
             ? builtinSettled.value.items
             : null;
-        if (skillSettled.status === "rejected") loadFailures.push(`Skill：${errorText(skillSettled.reason)}`);
-        if (mcpSettled.status === "rejected") loadFailures.push(`MCP：${errorText(mcpSettled.reason)}`);
-        if (comboSettled.status === "rejected") loadFailures.push(`组合：${errorText(comboSettled.reason)}`);
+        if (skillSettled.status === "rejected") {
+          loadFailures.push(`Skill：${errorText(skillSettled.reason)}`);
+          rejectedReasons.push(skillSettled.reason);
+        }
+        if (mcpSettled.status === "rejected") {
+          loadFailures.push(`MCP：${errorText(mcpSettled.reason)}`);
+          rejectedReasons.push(mcpSettled.reason);
+        }
+        if (comboSettled.status === "rejected") {
+          loadFailures.push(`组合：${errorText(comboSettled.reason)}`);
+          rejectedReasons.push(comboSettled.reason);
+        }
         if (nextSkills) setSkills(nextSkills);
         if (nextMcp) setMcp(nextMcp);
         if (nextCombos) setCombinations(nextCombos);
@@ -254,7 +269,7 @@ function HandAppInner() {
           if (hasLoadedResourcesRef.current) {
             toast.push({ tone: "error", text: message });
           } else {
-            setResourceError(message);
+            setResourceError(rejectedReasons.length === 1 ? rejectedReasons[0] : message);
           }
         }
         setLastSync(new Date());
@@ -282,7 +297,7 @@ function HandAppInner() {
         if (hasLoadedResourcesRef.current) {
           toast.push({ tone: "error", text: message });
         } else {
-          setResourceError(message);
+          setResourceError(err);
         }
         if (options.throwOnError) throw err;
       } finally {
@@ -306,33 +321,39 @@ function HandAppInner() {
   const handleTabChange = useCallback(
     (nextId: string) => {
       const next = nextId as HandTabId;
-      if (next === tabRef.current) return;
+      if (next === tabRef.current && marketOpenKind === "none") return;
       guardCurrentTabDirty(() => {
-        setMarketOpenKind(null);
+        setMarketOpenKind("none");
         setTab(next);
         if (next === "skill" || next === "mcp" || next === "combinations") void loadResources({ keepDetail: false });
         else if (next === "consumers") setConsumersRefreshTick((n) => n + 1);
       });
     },
-    [guardCurrentTabDirty, loadResources],
+    [guardCurrentTabDirty, loadResources, marketOpenKind, setMarketOpenKind, setTab],
   );
 
   const handleJumpResource = useCallback(
     (sel: ResourceSelection) => {
       const targetTab = TAB_FOR_KIND[sel.kind];
       const jump = () => {
-        setMarketOpenKind(null);
+        setMarketOpenKind("none");
         setKindSelection(sel.kind, sel.id);
         setTab(targetTab);
       };
       if (targetTab !== tabRef.current) guardCurrentTabDirty(jump);
       else jump();
     },
-    [guardCurrentTabDirty, setKindSelection],
+    [guardCurrentTabDirty, setKindSelection, setMarketOpenKind, setTab],
   );
 
   useUiEvent<{ itemId?: string; tab?: string }>("shell.focus", (focus) => {
-    if (!focus?.itemId) return;
+    if (!focus) return;
+    if (!focus.itemId) {
+      if (focus.tab === "skill" || focus.tab === "mcp" || focus.tab === "combinations" || focus.tab === "consumers") {
+        handleTabChange(focus.tab);
+      }
+      return;
+    }
     if (focus.tab === "skill" || focus.tab === "mcp" || focus.tab === "combination") {
       void loadResources().then(() => {
         handleJumpResource({ kind: focus.tab as ResourceKind, id: focus.itemId! });
@@ -344,14 +365,14 @@ function HandAppInner() {
     (kind: ResourceKind) => {
       const targetTab = TAB_FOR_KIND[kind];
       const open = () => {
-        setMarketOpenKind(null);
+        setMarketOpenKind("none");
         setTab(targetTab);
         setCreateRequestByKind((prev) => ({ ...prev, [kind]: prev[kind] + 1 }));
       };
       if (targetTab !== tabRef.current) guardCurrentTabDirty(open);
       else open();
     },
-    [guardCurrentTabDirty],
+    [guardCurrentTabDirty, setMarketOpenKind, setTab],
   );
 
   const handleOpenPublish = useCallback(
@@ -443,17 +464,24 @@ function HandAppInner() {
   };
 
   const renderCategoryMarket = (kind: "skill" | "mcp") => (
-    <div className="hand-market-source">
+    <SubPageShell
+      className="hand-market-subpage"
+      backLabel={
+        kind === "skill"
+          ? t("hand.market.backToSkill", "返回 Skill")
+          : t("hand.market.backToMcp", "返回 MCP")
+      }
+      onBack={() => setMarketOpenKind("none")}
+      title={
+        kind === "skill"
+          ? t("hand.market.skillTitle", "Skill 市场")
+          : t("hand.market.mcpTitle", "MCP 市场")
+      }
+    >
       <MarketPanel
         bookmark={kind}
-        active={tab === kind && marketOpenKind === kind}
+        active={marketOpenKind === kind}
         surface={surface}
-        onBack={() => setMarketOpenKind(null)}
-        backLabel={
-          kind === "skill"
-            ? t("hand.market.backToSkill", "← 返回 Skill")
-            : t("hand.market.backToMcp", "← 返回 MCP")
-        }
         onInstalled={async (result) => {
           if (!bridge) throw new Error(t("hand.market.bridgeMissing", "无法连接 AI之手。"));
           const targets = result.target.targets.filter((target) => target.kind === kind);
@@ -519,7 +547,7 @@ function HandAppInner() {
           </>
         )}
       />
-    </div>
+    </SubPageShell>
   );
 
   const tabs: PaperTabItem[] = [
@@ -527,42 +555,42 @@ function HandAppInner() {
       id: "skill",
       label: t("hand.tab.skill", "Skill"),
       icon: <svg className="icon" aria-hidden="true"><use href="#i-book" /></svg>,
-      content:
-        marketOpenKind === "skill" ? (
-          renderCategoryMarket("skill")
-        ) : (
-          <ResourceTabView
-            {...sharedCatalogProps}
-            kind="skill"
-            active={tab === "skill"}
-            selectedId={selectedByKind.skill}
-            createRequestSeq={createRequestByKind.skill}
-            discardSignal={discardSignalByKind.skill}
-            onOpenMarket={() => setMarketOpenKind("skill")}
-            onSelectId={(id) => setKindSelection("skill", id)}
-          />
-        ),
+      content: (
+        <ResourceTabView
+          {...sharedCatalogProps}
+          kind="skill"
+          active={tab === "skill" && marketOpenKind === "none"}
+          selectedId={selectedByKind.skill}
+          createRequestSeq={createRequestByKind.skill}
+          discardSignal={discardSignalByKind.skill}
+          onOpenMarket={() => {
+            setTab("skill");
+            setMarketOpenKind("skill");
+          }}
+          onSelectId={(id) => setKindSelection("skill", id)}
+        />
+      ),
     },
     {
       id: "mcp",
       label: t("hand.tab.mcp", "MCP"),
       icon: <svg className="icon" aria-hidden="true"><use href="#i-plug" /></svg>,
-      content:
-        marketOpenKind === "mcp" ? (
-          renderCategoryMarket("mcp")
-        ) : (
-          <ResourceTabView
-            {...sharedCatalogProps}
-            kind="mcp"
-            active={tab === "mcp"}
-            selectedId={selectedByKind.mcp}
-            mcpSecretsResetTick={mcpSecretsResetTick}
-            createRequestSeq={createRequestByKind.mcp}
-            discardSignal={discardSignalByKind.mcp}
-            onOpenMarket={() => setMarketOpenKind("mcp")}
-            onSelectId={(id) => setKindSelection("mcp", id)}
-          />
-        ),
+      content: (
+        <ResourceTabView
+          {...sharedCatalogProps}
+          kind="mcp"
+          active={tab === "mcp" && marketOpenKind === "none"}
+          selectedId={selectedByKind.mcp}
+          mcpSecretsResetTick={mcpSecretsResetTick}
+          createRequestSeq={createRequestByKind.mcp}
+          discardSignal={discardSignalByKind.mcp}
+          onOpenMarket={() => {
+            setTab("mcp");
+            setMarketOpenKind("mcp");
+          }}
+          onSelectId={(id) => setKindSelection("mcp", id)}
+        />
+      ),
     },
     {
       id: "combinations",
@@ -733,14 +761,18 @@ function HandAppInner() {
           }
         }}
       >
-        <PaperTabs
-          className="hand-tabgroup"
-          ariaLabel={t("hand.nav.aria", "AI之手导航")}
-          tabs={tabsWithGuide}
-          activeId={tab}
-          onChange={handleTabChange}
-          trailing={<GuideTriggerButton open={guide.open} onToggle={guide.toggle} attention={handEmpty} />}
-        />
+        {marketOpenKind !== "none" ? (
+          renderCategoryMarket(marketOpenKind)
+        ) : (
+          <PaperTabs
+            className="hand-tabgroup"
+            ariaLabel={t("hand.nav.aria", "AI之手导航")}
+            tabs={tabsWithGuide}
+            activeId={tab}
+            onChange={handleTabChange}
+            trailing={<GuideTriggerButton open={guide.open} onToggle={guide.toggle} attention={handEmpty} />}
+          />
+        )}
       </main>
 
       <ConfirmDialog

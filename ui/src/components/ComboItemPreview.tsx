@@ -1,4 +1,4 @@
-import { Button, StatusBadge } from "@hikoo-core/ai-weaver-ui/react";
+import { Button, CollapsibleDocBlock, StatusBadge } from "@hikoo-core/ai-weaver-ui/react";
 import {
   fieldOf,
   marketSourceLabel,
@@ -114,9 +114,11 @@ export function ComboItemPreviewCard({
             <dt>{t("hand.combo.fieldExcerpt", "内容摘要")}</dt>
             <dd>
               {excerpt ? (
-                <div className="hand-combo-preview-excerpt-box">
-                  <pre className="hand-combo-preview-excerpt">{excerpt}</pre>
-                </div>
+                <CollapsibleDocBlock
+                  summary={t("hand.doc.comboSkillSummary", "查看 Skill 正文摘要")}
+                  markdown={excerpt}
+                  maxHeight={240}
+                />
               ) : (
                 <span className="hand-combo-preview-muted">{t("hand.combo.emptyDoc", "暂无正文内容")}</span>
               )}

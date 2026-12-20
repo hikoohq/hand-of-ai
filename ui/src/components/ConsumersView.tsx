@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
+  ActionableErrorNotice,
   Button,
   ConfigSectionCard,
   DataTable,
@@ -29,6 +30,7 @@ import {
   badgeClassForKind,
   consumerKindLabel,
   errorText,
+  handErrorOverrides,
   type ConsumerLayers,
   type ConsumerTarget,
 } from "../hand-types.js";
@@ -66,14 +68,14 @@ export function ConsumersView({
 
   const [targets, setTargets] = useState<ConsumerTarget[]>([]);
   const [complete, setComplete] = useState(true);
-  const [listError, setListError] = useState<string | null>(null);
+  const [listError, setListError] = useState<unknown>(null);
   const [loading, setLoading] = useState(true);
   const [statusScope, setStatusScope] = useState<ConsumerStatusScope>("effective");
   const [showArchived, setShowArchived] = useState(false);
   const [filter, setFilter] = useState<FilterState>(() => ({ ...EMPTY_FILTER_STATE, sort: "issues" }));
   const [selectedRouteId, setSelectedRouteId] = useState<string | null>(null);
   const [layers, setLayers] = useState<ConsumerLayers | null>(null);
-  const [layersError, setLayersError] = useState<string | null>(null);
+  const [layersError, setLayersError] = useState<unknown>(null);
   const [desktopMode, setDesktopMode] = useState<ListDetailMode>("split");
   const [mobileView, setMobileView] = useState<"list" | "detail">("list");
 
@@ -162,7 +164,7 @@ export function ConsumersView({
         }
         loadedRouteIdRef.current = null;
         setLayers(null);
-        setLayersError(msg);
+        setLayersError(err);
       }
     },
     [bridge, toast],
@@ -197,7 +199,7 @@ export function ConsumersView({
       if (hasLoadedTargetsRef.current) {
         toast.push({ tone: "error", text: message });
       } else {
-        setListError(message);
+        setListError(err);
       }
     } finally {
       setLoading(false);
@@ -519,8 +521,14 @@ export function ConsumersView({
             </div>
           }
           list={
-            listError ? (
-              <div className="hand-list-notice"><Notice tone="error" text={listError} /></div>
+            listError != null ? (
+              <div className="hand-list-notice">
+                <ActionableErrorNotice
+                  error={listError}
+                  overrides={handErrorOverrides()}
+                  onRetry={() => void loadConsumers()}
+                />
+              </div>
             ) : (
               <>
                 {!complete && (
@@ -614,8 +622,14 @@ export function ConsumersView({
               <div className="hand-empty-center">
                 <EmptyState center text={t("hand.consumers.selectHint", "从左侧选择一个使用方，查看其生效的工具层级与冲突检查。")} />
               </div>
-            ) : layersError ? (
-              <div style={{ padding: 20 }}><Notice tone="error" text={layersError} /></div>
+            ) : layersError != null ? (
+              <div style={{ padding: 20 }}>
+                <ActionableErrorNotice
+                  error={layersError}
+                  overrides={handErrorOverrides()}
+                  onRetry={() => void loadLayers(selectedRouteId)}
+                />
+              </div>
             ) : layers ? (
               <div className="sp-inspector">
                 <DetailBar
