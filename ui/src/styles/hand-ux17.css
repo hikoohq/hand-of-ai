@@ -837,3 +837,78 @@
   animation: none !important;
   transition: none !important;
 }
+
+.hand-consumer-tool-link {
+  appearance: none;
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: var(--sp-seal);
+  font: inherit;
+  font-weight: 600;
+  text-align: start;
+  cursor: pointer;
+  text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, var(--sp-seal) 42%, transparent);
+  text-underline-offset: 2px;
+}
+
+.hand-consumer-tool-link:hover {
+  text-decoration-color: var(--sp-seal);
+}
+
+.hand-consumer-detail-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.hand-consumer-zero-mounted {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px dashed var(--sp-line-strong);
+  border-radius: var(--sp-radius-m);
+  background: var(--sp-paper-sunken);
+}
+
+.hand-advanced-fold {
+  border: 1px solid var(--sp-line);
+  border-radius: var(--sp-radius-m);
+  background: var(--sp-paper-raised);
+  padding: 6px 10px;
+}
+
+.hand-advanced-fold > summary {
+  cursor: pointer;
+  color: var(--sp-ink-2);
+  font-size: var(--sp-text-data-small);
+  font-weight: 500;
+  list-style: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  user-select: none;
+}
+
+.hand-advanced-fold > summary::-webkit-details-marker {
+  display: none;
+}
+
+.hand-advanced-fold > summary::before {
+  content: "▸";
+  display: inline-block;
+  color: var(--sp-ink-3);
+  transition: transform 140ms ease;
+}
+
+.hand-advanced-fold[open] > summary::before {
+  transform: rotate(90deg);
+}
+
+.hand-advanced-fold-body {
+  margin-top: 8px;
+}

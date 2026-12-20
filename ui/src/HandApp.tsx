@@ -626,7 +626,14 @@ function HandAppInner() {
       id: "consumers",
       label: t("hand.tab.consumers", "使用方"),
       icon: <svg className="icon" aria-hidden="true"><use href="#i-users" /></svg>,
-      content: <ConsumersView refreshTick={consumersRefreshTick} />,
+      content: (
+        <ConsumersView
+          refreshTick={consumersRefreshTick}
+          surface={surface}
+          onJumpResource={handleJumpResource}
+          onJumpIdentities={() => handleTabChange("identities")}
+        />
+      ),
     },
     {
       id: "identities",
@@ -696,7 +703,7 @@ function HandAppInner() {
         actionLabel:
           surface === "standalone"
             ? t("hand.guide.s.nativeActionStandalone", "前往本机引擎")
-            : t("hand.guide.s.nativeActionEmbedded", "前往 命途"),
+            : t("hand.guide.s.nativeActionEmbedded", "前往 身份"),
         onAction: () => {
           if (surface === "standalone") {
             handleTabChange("identities");

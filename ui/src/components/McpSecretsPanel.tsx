@@ -229,9 +229,12 @@ export function McpSecretsPanel({
           />
         )}
         {allBindings.length === 0 ? (
-          <p className="sp-meta" style={{ margin: 0 }}>
-            {t("hand.secrets.emptyInline", "未声明环境变量或请求头凭据；可在「连接配置」页签中添加键名。")}
-          </p>
+          <details className="hand-advanced-fold" data-mcp-advanced="secrets-empty">
+            <summary>{t("hand.secrets.emptyFoldSummary", "高级 · 凭据绑定与诊断（未声明）")}</summary>
+            <p className="sp-meta hand-advanced-fold-body" style={{ margin: 0 }}>
+              {t("hand.secrets.emptyInline", "未声明环境变量或请求头凭据；可在「连接配置」页签中添加键名。")}
+            </p>
+          </details>
         ) : (
           <div className="hand-secret-list">
             {allBindings.map((row) => {

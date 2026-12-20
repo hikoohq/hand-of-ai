@@ -240,13 +240,13 @@ export function McpTargetPanel({
           title={t("hand.target.noHarnessTitle", "尚未登记本机 AI 引擎")}
           text={
             surface === "embedded"
-              ? t("hand.target.noHarnessEmbedded", "执行目标签认与连接检查需要指定一个本机 AI 引擎，请前往「命途」扫描登记。")
+              ? t("hand.target.noHarnessEmbedded", "执行目标签认与连接检查需要指定一个本机 AI 引擎，请前往「身份」扫描登记。")
               : t("hand.target.noHarnessStandalone", "执行目标签认与连接检查需要指定一个本机 AI 引擎，请切至右上角「本机引擎」标签页扫描登记。")
           }
           actions={
             surface === "standalone" && onJumpHarnessTab ? (
               <Button size="small" variant="primary" onClick={onJumpHarnessTab}>
-                {t("hand.action.openHarness", "前往 命途")}
+                {t("hand.action.openHarness", "前往 身份")}
               </Button>
             ) : undefined
           }
@@ -292,39 +292,46 @@ export function McpTargetPanel({
           </div>
 
           {preview && (
-            <div className="hand-target-card">
-              <div className="hand-secret-head">
-                <span className="sp-field-label">{t("hand.target.verifyTitle", "生效执行目标核验")}</span>
-                {preview.granted ? (
-                  <StatusBadge tone="ok">{t("hand.target.granted", "当前组合已签认")}</StatusBadge>
-                ) : (
-                  <StatusBadge tone="waiting">{t("hand.target.pending", "待用户签认")}</StatusBadge>
-                )}
+            <details
+              className="hand-advanced-fold"
+              data-mcp-advanced="diagnostics"
+              open={!preview.granted || undefined}
+            >
+              <summary>{t("hand.target.diagSummary", "高级 · 执行目标核验与摘要诊断")}</summary>
+              <div className="hand-target-card hand-advanced-fold-body">
+                <div className="hand-secret-head">
+                  <span className="sp-field-label">{t("hand.target.verifyTitle", "生效执行目标核验")}</span>
+                  {preview.granted ? (
+                    <StatusBadge tone="ok">{t("hand.target.granted", "当前组合已签认")}</StatusBadge>
+                  ) : (
+                    <StatusBadge tone="waiting">{t("hand.target.pending", "待用户签认")}</StatusBadge>
+                  )}
+                </div>
+                <FactList
+                  items={[
+                    {
+                      label:
+                        preview.target.config.type === "stdio"
+                          ? t("hand.target.resolvedCmd", "解析命令")
+                          : t("hand.detail.propUrl", "服务地址"),
+                      value:
+                        preview.target.config.type === "stdio"
+                          ? [preview.target.command, ...(preview.target.config.args ?? [])].filter(Boolean).join(" ")
+                          : preview.target.config.url,
+                      mono: true,
+                    },
+                    preview.target.cwd ? { label: t("hand.detail.propCwd", "工作目录"), value: preview.target.cwd, mono: true } : null,
+                    {
+                      label: "Harness",
+                      value: `${preview.target.targetId} (${preview.target.resolvedEntry})`,
+                      mono: true,
+                    },
+                    { label: t("hand.target.adapter", "适配插件"), value: preview.target.provider, mono: true },
+                    { label: t("hand.target.digest", "联合摘要"), value: `${preview.digest.slice(0, 16)}…`, mono: true },
+                  ]}
+                />
               </div>
-              <FactList
-                items={[
-                  {
-                    label:
-                      preview.target.config.type === "stdio"
-                        ? t("hand.target.resolvedCmd", "解析命令")
-                        : t("hand.detail.propUrl", "服务地址"),
-                    value:
-                      preview.target.config.type === "stdio"
-                        ? [preview.target.command, ...(preview.target.config.args ?? [])].filter(Boolean).join(" ")
-                        : preview.target.config.url,
-                    mono: true,
-                  },
-                  preview.target.cwd ? { label: t("hand.detail.propCwd", "工作目录"), value: preview.target.cwd, mono: true } : null,
-                  {
-                    label: "Harness",
-                    value: `${preview.target.targetId} (${preview.target.resolvedEntry})`,
-                    mono: true,
-                  },
-                  { label: t("hand.target.adapter", "适配插件"), value: preview.target.provider, mono: true },
-                  { label: t("hand.target.digest", "联合摘要"), value: `${preview.digest.slice(0, 16)}…`, mono: true },
-                ]}
-              />
-            </div>
+            </details>
           )}
         </div>
       )}

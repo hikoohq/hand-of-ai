@@ -975,7 +975,7 @@ export function McpFormPane({
                       name="command"
                       value={command}
                       aria-invalid={Boolean(mcpCommandError) || undefined}
-                      placeholder="npx / /usr/local/bin/mcp-server"
+                      placeholder={t("hand.form.commandPh", "例如：npx、uvx 或 node")}
                       onChange={(e) => pageDraft.patchDraft({ command: e.target.value })}
                     />
                   </Field>
@@ -998,24 +998,33 @@ export function McpFormPane({
                       onChange={(e) => pageDraft.patchDraft({ argsText: e.target.value })}
                     />
                   </Field>
-                  <Field
-                    label={t("hand.form.envKeys", "Vault 环境变量键名（每行一个）")}
-                    htmlFor={`${idPrefix}-env`}
-                    fieldId={`${idPrefix}-env`}
-                    error={mcpCredKeyError}
-                    reserveMessageSlot
+                  <details
+                    className="hand-advanced-fold"
+                    data-mcp-advanced="credentials"
+                    open={Boolean(envText.trim() || mcpCredKeyError || hasSecretDraft) || undefined}
                   >
-                    <textarea
-                      id={`${idPrefix}-env`}
-                      className="sp-textarea sp-input--mono hand-textarea-compact"
-                      name="env"
-                      rows={3}
-                      value={envText}
-                      aria-invalid={Boolean(mcpCredKeyError) || undefined}
-                      placeholder="GITHUB_TOKEN"
-                      onChange={(e) => pageDraft.patchDraft({ envText: e.target.value })}
-                    />
-                  </Field>
+                    <summary>{t("hand.form.advancedCredsSummary", "高级 · 密钥环境变量 / 请求头与凭据声明（可选）")}</summary>
+                    <div className="hand-advanced-fold-body">
+                      <Field
+                        label={t("hand.form.envKeys", "Vault 环境变量键名（每行一个）")}
+                        htmlFor={`${idPrefix}-env`}
+                        fieldId={`${idPrefix}-env`}
+                        error={mcpCredKeyError}
+                        reserveMessageSlot
+                      >
+                        <textarea
+                          id={`${idPrefix}-env`}
+                          className="sp-textarea sp-input--mono hand-textarea-compact"
+                          name="env"
+                          rows={3}
+                          value={envText}
+                          aria-invalid={Boolean(mcpCredKeyError) || undefined}
+                          placeholder="GITHUB_TOKEN"
+                          onChange={(e) => pageDraft.patchDraft({ envText: e.target.value })}
+                        />
+                      </Field>
+                    </div>
+                  </details>
                 </div>
               </div>
             ) : (
@@ -1034,28 +1043,37 @@ export function McpFormPane({
                     name="url"
                     value={url}
                     aria-invalid={Boolean(mcpUrlError) || undefined}
-                    placeholder="https://example.com/mcp"
+                    placeholder={t("hand.form.urlPh", "输入以 https:// 开头的 MCP 服务地址")}
                     onChange={(e) => pageDraft.patchDraft({ url: e.target.value })}
                   />
                 </Field>
-                <Field
-                  label={t("hand.form.headerKeys", "需要 Vault 注入的请求头键名（每行一个）")}
-                  htmlFor={`${idPrefix}-headers`}
-                  fieldId={`${idPrefix}-headers`}
-                  error={mcpCredKeyError}
-                  reserveMessageSlot
+                <details
+                  className="hand-advanced-fold"
+                  data-mcp-advanced="credentials"
+                  open={Boolean(headersText.trim() || mcpCredKeyError || hasSecretDraft) || undefined}
                 >
-                  <textarea
-                    id={`${idPrefix}-headers`}
-                    className="sp-textarea sp-input--mono"
-                    name="headers"
-                    rows={3}
-                    value={headersText}
-                    aria-invalid={Boolean(mcpCredKeyError) || undefined}
-                    placeholder="Authorization"
-                    onChange={(e) => pageDraft.patchDraft({ headersText: e.target.value })}
-                  />
-                </Field>
+                  <summary>{t("hand.form.advancedCredsSummary", "高级 · 密钥环境变量 / 请求头与凭据声明（可选）")}</summary>
+                  <div className="hand-advanced-fold-body">
+                    <Field
+                      label={t("hand.form.headerKeys", "需要 Vault 注入的请求头键名（每行一个）")}
+                      htmlFor={`${idPrefix}-headers`}
+                      fieldId={`${idPrefix}-headers`}
+                      error={mcpCredKeyError}
+                      reserveMessageSlot
+                    >
+                      <textarea
+                        id={`${idPrefix}-headers`}
+                        className="sp-textarea sp-input--mono"
+                        name="headers"
+                        rows={3}
+                        value={headersText}
+                        aria-invalid={Boolean(mcpCredKeyError) || undefined}
+                        placeholder="Authorization"
+                        onChange={(e) => pageDraft.patchDraft({ headersText: e.target.value })}
+                      />
+                    </Field>
+                  </div>
+                </details>
               </div>
             )}
 

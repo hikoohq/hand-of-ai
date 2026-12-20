@@ -33,6 +33,7 @@ import {
   handErrorOverrides,
   type ConsumerLayers,
   type ConsumerTarget,
+  type ResourceSelection,
 } from "../hand-types.js";
 import { t } from "../i18n.js";
 
@@ -48,6 +49,14 @@ function readToolCount(target: ConsumerTarget): number {
   return typeof target.toolCount === "number" && Number.isFinite(target.toolCount) ? target.toolCount : 0;
 }
 
+function readSkillCount(target: Pick<ConsumerTarget, "skillCount">): number {
+  return typeof target.skillCount === "number" && Number.isFinite(target.skillCount) ? target.skillCount : 0;
+}
+
+function readMcpCount(target: Pick<ConsumerTarget, "mcpCount">): number {
+  return typeof target.mcpCount === "number" && Number.isFinite(target.mcpCount) ? target.mcpCount : 0;
+}
+
 function readIssueCount(target: ConsumerTarget): number {
   return typeof target.issueCount === "number" && Number.isFinite(target.issueCount) ? target.issueCount : 0;
 }
@@ -58,8 +67,14 @@ function hasEffectiveBinding(target: ConsumerTarget): boolean {
 
 export function ConsumersView({
   refreshTick,
+  surface = "embedded",
+  onJumpResource,
+  onJumpIdentities,
 }: {
   refreshTick: number;
+  surface?: "embedded" | "standalone";
+  onJumpResource?: (sel: ResourceSelection) => void;
+  onJumpIdentities?: () => void;
 }) {
   const locale = useUiLocale();
   const bridge = useUiBridge();
@@ -87,9 +102,58 @@ export function ConsumersView({
   const selectedRef = useRef(selectedRouteId);
   selectedRef.current = selectedRouteId;
 
+  const navigateToMountTarget = useCallback(
+    (target?: { targetType?: "identity" | "group-member"; identityId?: string; groupId?: string; memberId?: string } | null) => {
+      if (target?.targetType === "group-member" || target?.groupId) {
+        if (bridge && surface !== "standalone") {
+          void bridge
+            .invoke("shell.navigate", {
+              pageId: "written-groups",
+              ...(target.groupId ? { workspaceId: target.groupId } : {}),
+            })
+            .catch(() => undefined);
+        }
+        return;
+      }
+      if (surface === "standalone") {
+        onJumpIdentities?.();
+        return;
+      }
+      if (bridge) {
+        void bridge
+          .invoke("shell.navigate", {
+            pageId: "plugin-hikoo-path-of-ai",
+            ...(target?.identityId ? { itemId: target.identityId } : {}),
+          })
+          .catch(() => {
+            onJumpIdentities?.();
+          });
+      }
+    },
+    [bridge, onJumpIdentities, surface],
+  );
+
   const toolColumns = useMemo<readonly DataTableColumn<ResolvedToolRow>[]>(
     () => [
-      { key: "name", header: t("hand.consumers.colTool", "工具名称"), cellClassName: "strong", render: (row) => row.name },
+      {
+        key: "name",
+        header: t("hand.consumers.colTool", "工具名称"),
+        cellClassName: "strong",
+        render: (row) =>
+          onJumpResource ? (
+            <button
+              type="button"
+              className="hand-consumer-tool-link"
+              data-action="consumer-jump-tool"
+              title={t("hand.consumers.jumpToolTitle", "查看该工具详情")}
+              onClick={() => onJumpResource({ kind: row.kind === "mcp" ? "mcp" : "skill", id: row.id })}
+            >
+              {row.name}
+            </button>
+          ) : (
+            row.name
+          ),
+      },
       {
         key: "kind",
         header: t("hand.consumers.colKind", "类型"),
@@ -100,7 +164,7 @@ export function ConsumersView({
       { key: "target", header: t("hand.consumers.colTarget", "目标标识"), cellClassName: "mono", render: (row) => row.targetKey },
       { key: "layers", header: t("hand.consumers.colLayers", "生效来源"), cellClassName: "wrap muted", render: (row) => row.layers.join(" / ") },
     ],
-    [locale],
+    [locale, onJumpResource],
   );
 
   const issueColumns = useMemo<readonly DataTableColumn<ResolvedIssueRow>[]>(
@@ -331,12 +395,18 @@ export function ConsumersView({
   const toCard = (target: ConsumerTarget): WorkbenchCardProps => {
     const kindText = consumerKindLabel(target.ref, target.kindLabel);
     const toolCount = readToolCount(target);
+    const skillCount = readSkillCount(target);
+    const mcpCount = readMcpCount(target);
     const issueCount = readIssueCount(target);
     const hasError = Boolean(target.hasError);
     const archived = target.archived === true;
     const layerLabels = (target.layerLabels ?? []).filter(Boolean);
     const groupName = target.groupName?.trim();
     const showGroupInMeta = Boolean(groupName && !target.name.startsWith(groupName));
+    const breakdownText =
+      toolCount > 0
+        ? t("hand.consumers.breakdownCount", "{skills} Skill · {mcps} MCP", { skills: skillCount, mcps: mcpCount })
+        : t("hand.card.toolsCount", "{count} 项工具", { count: toolCount });
 
     const status: WorkbenchCardProps["status"] =
       issueCount > 0
@@ -347,7 +417,7 @@ export function ConsumersView({
         : toolCount > 0
           ? {
               tone: "ok",
-              label: t("hand.card.toolsCount", "{count} 项工具", { count: toolCount }),
+              label: breakdownText,
             }
           : {
               tone: "idle",
@@ -357,7 +427,7 @@ export function ConsumersView({
     const metaTextParts = [
       kindText,
       showGroupInMeta ? groupName : undefined,
-      t("hand.card.toolsCount", "{count} 项工具", { count: toolCount }),
+      breakdownText,
     ].filter(Boolean);
 
     const meta = (
@@ -387,11 +457,9 @@ export function ConsumersView({
     );
 
     const metrics: WorkbenchCardProps["metrics"] = [
-      { label: t("hand.consumers.metricTools", "生效工具"), value: String(toolCount) },
+      { label: t("hand.consumers.metricSkills", "Skill"), value: String(skillCount) },
+      { label: t("hand.consumers.metricMcps", "MCP"), value: String(mcpCount) },
       { label: t("hand.consumers.metricIssues", "冲突/问题"), value: String(issueCount) },
-      ...(layerLabels.length > 0
-        ? [{ label: t("hand.consumers.metricLayers", "来源层"), value: String(layerLabels.length) }]
-        : []),
     ];
 
     return {
@@ -594,6 +662,16 @@ export function ConsumersView({
                                 {t("hand.consumers.actionResetFilters", "重置筛选")}
                               </Button>
                             )}
+                            {!hasSecondaryFilters && (
+                              <Button
+                                size="small"
+                                variant="quiet"
+                                data-action="consumer-list-goto-mount"
+                                onClick={() => navigateToMountTarget({ targetType: "identity" })}
+                              >
+                                {t("hand.consumers.gotoIdentitiesMount", "前往「身份」去挂载 →")}
+                              </Button>
+                            )}
                           </div>
                         }
                       />
@@ -601,7 +679,17 @@ export function ConsumersView({
                       <EmptyState
                         center
                         title={t("hand.consumers.emptyTitle", "暂无已登记的使用方")}
-                        text={t("hand.consumers.emptyText", "在「命途」创建身份或在「项目组」配置成员后，可在此查看实际生效的工具层级与冲突。")}
+                        text={t("hand.consumers.emptyText", "在「身份」创建身份或在「项目组」配置成员后，可在此查看实际生效的工具层级与冲突。")}
+                        actions={
+                          <Button
+                            size="small"
+                            variant="primary"
+                            data-action="consumer-list-goto-mount"
+                            onClick={() => navigateToMountTarget({ targetType: "identity" })}
+                          >
+                            {t("hand.consumers.gotoIdentitiesMount", "前往「身份」去挂载 →")}
+                          </Button>
+                        }
                       />
                     )
                   }
@@ -615,7 +703,17 @@ export function ConsumersView({
                 <EmptyState
                   center
                   title={t("hand.consumers.detailEmptyTitle", "使用方视图")}
-                  text={t("hand.consumers.detailEmptyText", "在「命途」或「项目组」挂载工具后，可在此查看每个身份或席位实际生效的工具层级与冲突诊断。")}
+                  text={t("hand.consumers.detailEmptyText", "在「身份」或「项目组」挂载工具后，可在此查看每个身份或席位实际生效的工具层级与冲突诊断。")}
+                  actions={
+                    <Button
+                      size="small"
+                      variant="primary"
+                      data-action="consumer-empty-mount"
+                      onClick={() => navigateToMountTarget({ targetType: "identity" })}
+                    >
+                      {t("hand.consumers.gotoIdentitiesMount", "前往「身份」去挂载 →")}
+                    </Button>
+                  }
                 />
               </div>
             ) : !selectedRouteId ? (
@@ -651,11 +749,23 @@ export function ConsumersView({
                     .join(" · ")}
                   onBack={tier === "mobile" ? () => setMobileView("list") : undefined}
                   actions={
-                    <StatusBadge tone={issues.length ? (hasErrorIssue ? "error" : "waiting") : "ok"}>
-                      {issues.length
-                        ? t("hand.pill.hasIssues", "{count} 项问题", { count: issues.length })
-                        : t("hand.pill.healthy", "无冲突")}
-                    </StatusBadge>
+                    <div className="hand-consumer-detail-actions">
+                      <StatusBadge tone={issues.length ? (hasErrorIssue ? "error" : "waiting") : "ok"}>
+                        {issues.length
+                          ? t("hand.pill.hasIssues", "{count} 项问题", { count: issues.length })
+                          : t("hand.pill.healthy", "无冲突")}
+                      </StatusBadge>
+                      <Button
+                        size="small"
+                        variant={layers.resolved.tools.length === 0 ? "primary" : "quiet"}
+                        data-action="consumer-goto-mount"
+                        onClick={() => navigateToMountTarget(layers)}
+                      >
+                        {layers.resolved.tools.length === 0
+                          ? t("hand.consumers.gotoMount", "去挂载 →")
+                          : t("hand.consumers.gotoConfig", "去配置挂载 →")}
+                      </Button>
+                    </div>
                   }
                 />
 
@@ -676,7 +786,10 @@ export function ConsumersView({
                       items={[
                         {
                           label: t("hand.consumers.propTools", "已解析工具"),
-                          value: t("hand.card.itemsCount", "{count} 项", { count: layers.resolved.tools.length }),
+                          value: `${t("hand.card.itemsCount", "{count} 项", { count: layers.resolved.tools.length })}（${t("hand.consumers.breakdownCount", "{skills} Skill · {mcps} MCP", {
+                            skills: typeof layers.skillCount === "number" ? layers.skillCount : layers.resolved.tools.filter((row) => row.kind === "skill").length,
+                            mcps: typeof layers.mcpCount === "number" ? layers.mcpCount : layers.resolved.tools.filter((row) => row.kind === "mcp").length,
+                          })}）`,
                         },
                         {
                           label: t("hand.consumers.propStatus", "问题状态"),
@@ -693,9 +806,19 @@ export function ConsumersView({
                     {layers.resolved.tools.length > 0 ? (
                       <DataTable columns={toolColumns} rows={layers.resolved.tools} rowKey={(row) => `${row.kind}:${row.targetKey}`} />
                     ) : (
-                      <p className="sp-meta" style={{ margin: 0 }}>
-                        {t("hand.consumers.noResolved", "该使用方当前未解析出任何工具。")}
-                      </p>
+                      <div className="hand-consumer-zero-mounted">
+                        <p className="sp-meta" style={{ margin: 0 }}>
+                          {t("hand.consumers.noResolved", "该使用方当前未解析出任何工具。")}
+                        </p>
+                        <Button
+                          size="small"
+                          variant="primary"
+                          data-action="consumer-empty-mount"
+                          onClick={() => navigateToMountTarget(layers)}
+                        >
+                          {t("hand.consumers.gotoMount", "去挂载 →")}
+                        </Button>
+                      </div>
                     )}
                   </ConfigSectionCard>
 
