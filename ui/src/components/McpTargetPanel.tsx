@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import {
+  AdvancedSection,
   Button,
   ConfigSectionCard,
   EmptyState,
@@ -332,13 +333,17 @@ export function McpTargetPanel({
           )}
 
           {preview && (
-            <details
-              className="hand-advanced-fold"
-              data-mcp-advanced="diagnostics"
-              open={!preview.granted || undefined}
+            <AdvancedSection
+              id={`hand-mcp-target-diag-${mcp.id}`}
+              title={t("hand.target.diagShort", "执行目标核验与摘要诊断")}
+              defaultOpen={!preview.granted}
+              summaryItems={
+                !preview.granted
+                  ? [{ key: "pending", label: t("hand.target.sumPending", "待签认"), tone: "warn" }]
+                  : []
+              }
             >
-              <summary>{t("hand.target.diagSummary", "高级 · 执行目标核验与摘要诊断")}</summary>
-              <div className="hand-target-card hand-advanced-fold-body">
+              <div className="hand-target-card">
                 <div className="hand-secret-head">
                   <span className="sp-field-label">{t("hand.target.verifyTitle", "生效执行目标核验")}</span>
                   {preview.granted ? (
@@ -371,7 +376,7 @@ export function McpTargetPanel({
                   ]}
                 />
               </div>
-            </details>
+            </AdvancedSection>
           )}
         </div>
       )}

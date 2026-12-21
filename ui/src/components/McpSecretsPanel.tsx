@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
+  AdvancedSection,
   Button,
   ConfigSectionCard,
   Field,
+  HelpTip,
   LightDialog,
-  Notice,
   StatusBadge,
   usePaperToast,
   useUiBridge,
@@ -215,30 +216,43 @@ export function McpSecretsPanel({
     <>
       <ConfigSectionCard
         title={t("hand.secrets.title", "就地密钥与环境绑定")}
-        subtitle={
-          readOnly
-            ? t("hand.secrets.readonlySub", "原生映射凭据由来源引擎管理并同步，此处仅支持只读核验。")
-            : t("hand.secrets.subUnified", "密钥录入、覆盖或清除改动均暂存内存，随底部「保存」统一加密落盘本机 Vault，绝不落开放 JSON。")
-        }
         count={allBindings.length}
         dirty={!readOnly && dirty}
+        badge={
+          readOnly ? (
+            <span className="hand-readonly-badge-row">
+              <StatusBadge tone="idle">{t("hand.pill.readonlyShort", "原生只读")}</StatusBadge>
+              <HelpTip
+                fieldLabel={t("hand.pill.readonlyShort", "原生只读")}
+                content={t(
+                  "hand.secrets.readonlyNotice",
+                  "该 MCP 映射自原生 Harness 配置，密钥值由来源目录同步托管；如需变更请在原引擎修改，我的标签仍可经底部保存栏维护。",
+                )}
+              />
+            </span>
+          ) : undefined
+        }
+        actions={
+          !readOnly ? (
+            <HelpTip
+              fieldLabel={t("hand.secrets.title", "就地密钥与环境绑定")}
+              content={t(
+                "hand.secrets.subUnified",
+                "密钥录入、覆盖或清除改动均暂存内存，随底部「保存」统一加密落盘本机 Vault，绝不落开放 JSON。",
+              )}
+            />
+          ) : undefined
+        }
       >
-        {readOnly && (
-          <Notice
-            tone="info"
-            text={t(
-              "hand.secrets.readonlyNotice",
-              "该 MCP 映射自原生 Harness 配置，密钥值由来源目录同步托管；如需变更请在原引擎修改，我的标签仍可经底部保存栏维护。",
-            )}
-          />
-        )}
         {allBindings.length === 0 ? (
-          <details className="hand-advanced-fold" data-mcp-advanced="secrets-empty">
-            <summary>{t("hand.secrets.emptyFoldSummary", "高级 · 凭据绑定与诊断（未声明）")}</summary>
-            <p className="sp-meta hand-advanced-fold-body" style={{ margin: 0 }}>
+          <AdvancedSection
+            id={`hand-mcp-secrets-empty-${mcp.id}`}
+            title={t("hand.secrets.emptyFoldShort", "凭据绑定说明")}
+          >
+            <p className="sp-meta" style={{ margin: 0 }}>
               {t("hand.secrets.emptyInline", "未声明环境变量或请求头凭据；可在「连接配置」页签中添加键名。")}
             </p>
-          </details>
+          </AdvancedSection>
         ) : (
           <div className="hand-secret-list">
             {allBindings.map((row) => {

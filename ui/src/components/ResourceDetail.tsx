@@ -1,6 +1,7 @@
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import {
   ActionMenu,
+  AdvancedSection,
   AiContextIndicator,
   Button,
   CollapsibleDocBlock,
@@ -9,6 +10,7 @@ import {
   ConfigSubTabs,
   DetailBar,
   Field,
+  HelpTip,
   MarketCategoryList,
   Notice,
   PageSaveBar,
@@ -24,6 +26,7 @@ import {
   useUiBridge,
   useUiLocale,
   validateHikooIdInput,
+  type AdvancedSummaryItem,
   type PageSaveBarDirtySection,
   type PageSaveValidationIssue,
 } from "@hikoo-core/ai-weaver-ui/react";
@@ -217,7 +220,12 @@ function ResourceTaxonomyCard({
   return (
     <ConfigSectionCard
       title={fromMarket ? t("hand.detail.myTagsMarket", "我的标签与市场来源") : t("hand.detail.myTags", "我的标签")}
-      subtitle={t("hand.detail.myTagsSubUnified", "私人标签仅本机生效，随底部「保存」一并落盘，升级与导出绝不外泄。")}
+      actions={
+        <HelpTip
+          fieldLabel={t("hand.detail.myTags", "我的标签")}
+          content={t("hand.detail.myTagsSubUnified", "私人标签仅本机生效，随底部「保存」一并落盘，升级与导出绝不外泄。")}
+        />
+      }
       dirty={dirty}
     >
       <div className="hand-dual-stack">
@@ -543,13 +551,19 @@ function SkillDetailView(props: ResourceDetailProps & { data: SkillDetail; usage
             <>
               <ConfigSectionCard
                 title={t("hand.detail.overview", "基本信息与来源")}
-                badge={<StatusBadge tone="idle">{t("hand.pill.readonly", "原生只读来源")}</StatusBadge>}
+                badge={
+                  <span className="hand-readonly-badge-row">
+                    <StatusBadge tone="idle">{t("hand.pill.readonlyShort", "原生只读")}</StatusBadge>
+                    <HelpTip
+                      fieldLabel={t("hand.pill.readonlyShort", "原生只读")}
+                      content={t(
+                        "hand.detail.skillNativeText",
+                        "源文件原地保留在原 AI 引擎目录，支持跨引擎挂给其他 AI 引擎、自定义身份与项目组。可自由维护下方我的标签；点击「断开关联」只移除软链，100% 不删原文件。",
+                      )}
+                    />
+                  </span>
+                }
               >
-                <Notice
-                  tone="info"
-                  title={t("hand.detail.skillNativeTitle", "来自 {name} · 软链关联", { name: data.harnessSource!.displayName })}
-                  text={t("hand.detail.skillNativeText", "源文件原地保留在原 AI 引擎目录，支持跨引擎挂给其他 AI 引擎、自定义身份与项目组。可自由维护下方我的标签；点击「断开关联」只移除软链，100% 不删原文件。")}
-                />
                 <PropList
                   items={[
                     {
@@ -1127,7 +1141,18 @@ function McpDetailView(props: ResourceDetailProps & { data: McpDetail; usage: Co
           {readOnly ? (
             <ConfigSectionCard
               title={t("hand.detail.mcpOverview", "连接概览与来源")}
-              badge={<StatusBadge tone="idle">{t("hand.pill.readonly", "原生只读来源")}</StatusBadge>}
+              badge={
+                <span className="hand-readonly-badge-row">
+                  <StatusBadge tone="idle">{t("hand.pill.readonlyShort", "原生只读")}</StatusBadge>
+                  <HelpTip
+                    fieldLabel={t("hand.pill.readonlyShort", "原生只读")}
+                    content={t(
+                      "hand.detail.mcpNativeText",
+                      "配置由原 AI 引擎只读映射（敏感键已自动隔离进 Vault，原配置文件一字未改），可供其他引擎跨引擎选用。点击「断开关联」只移除受管映射与 Vault 副本，绝不改原文件。",
+                    )}
+                  />
+                </span>
+              }
             >
               <PropList
                 items={[
@@ -1174,87 +1199,42 @@ function McpDetailView(props: ResourceDetailProps & { data: McpDetail; usage: Co
                   { label: t("hand.detail.propNativeSource", "原生来源"), value: `${data.harnessSource!.displayName} · ${data.harnessSource!.sourcePath}`, mono: true },
                 ]}
               />
-              <Notice
-                tone="info"
-                title={t("hand.detail.mcpNativeTitle", "来自 {name} · 安全映射", { name: data.harnessSource!.displayName })}
-                text={t("hand.detail.mcpNativeText", "配置由原 AI 引擎只读映射（敏感键已自动隔离进 Vault，原配置文件一字未改），可供其他引擎跨引擎选用。点击「断开关联」只移除受管映射与 Vault 副本，绝不改原文件。")}
-              />
             </ConfigSectionCard>
           ) : (
-            <ConfigSectionCard
-              title={t("hand.subtab.mcpConn", "连接配置")}
-              subtitle={t("hand.form.mcpEditSubUnified", "更新命令、地址或凭据键名后，可在「凭据与检测」一并暂存密钥并由底部保存栏统一落盘。")}
-              dirty={connDirty}
-            >
-              <div className="sp-form">
-                <PropList
-                  items={[
-                    {
-                      label: t("hand.detail.propResourceId", "资源 ID"),
-                      value: (
-                        <TargetIdCopyValue
-                          targetId={data.id}
-                          copied={copiedKey === "resource"}
-                          dataAction="copy-mcp-resource-id"
-                          buttonLabel={t("hand.action.copyResourceId", "复制资源 ID")}
-                          onCopy={(val) => void handleCopyId(val, "resource")}
-                        />
-                      ),
-                      mono: true,
-                    },
-                  ]}
-                />
-                <div className="sp-form-row">
-                  <Field
-                    label={t("hand.form.name", "名称")}
-                    htmlFor={`${idPrefix}-name`}
-                    required
-                    error={!pageDraft.draft.name.trim() ? t("hand.val.nameRequired", "请输入名称。") : undefined}
-                    reserveMessageSlot
-                  >
-                    <input
-                      id={`${idPrefix}-name`}
-                      className="sp-input"
-                      value={pageDraft.draft.name}
-                      aria-invalid={!pageDraft.draft.name.trim() || undefined}
-                      onChange={(e) => pageDraft.patchDraft({ name: e.target.value })}
-                    />
-                  </Field>
-                  <div className="hand-target-id-row">
-                    <ResourceIdField
-                      id={`${idPrefix}-target`}
-                      name="targetId"
-                      label={
-                        <>
-                          {t("hand.detail.propTargetId", "目标标识")}
-                          <AiContextIndicator tooltip={t("hand.aiTip.mcpTargetId", "该标识作为 MCP 工具命名空间前缀提供给 AI（连接命令、地址与密钥本身不进入对话上下文）")} />
-                        </>
-                      }
-                      value={pageDraft.draft.targetId}
-                      onChange={(next) => pageDraft.patchDraft({ targetId: next })}
-                      required={false}
-                      resetKey={data.id}
-                    />
-                    <CopyTargetIdButton
-                      value={pageDraft.draft.targetId.trim() || data.targetId}
-                      copied={copiedKey === "target"}
-                      dataAction="copy-mcp-id"
-                      onCopy={(val) => void handleCopyId(val, "target")}
-                    />
+            <>
+              <ConfigSectionCard
+                title={t("hand.subtab.mcpConn", "连接配置")}
+                dirty={connDirty}
+              >
+                <div className="sp-form">
+                  <div className="sp-form-row">
+                    <Field
+                      label={t("hand.form.name", "名称")}
+                      htmlFor={`${idPrefix}-name`}
+                      required
+                      error={!pageDraft.draft.name.trim() ? t("hand.val.nameRequired", "请输入名称。") : undefined}
+                      reserveMessageSlot
+                    >
+                      <input
+                        id={`${idPrefix}-name`}
+                        className="sp-input"
+                        value={pageDraft.draft.name}
+                        aria-invalid={!pageDraft.draft.name.trim() || undefined}
+                        onChange={(e) => pageDraft.patchDraft({ name: e.target.value })}
+                      />
+                    </Field>
+                    <Field label={t("hand.detail.propTransport", "传输方式")} htmlFor={`${idPrefix}-transport`} reserveMessageSlot>
+                      <Select
+                        id={`${idPrefix}-transport`}
+                        ariaLabel={t("hand.detail.propTransport", "传输方式")}
+                        options={transportOptions}
+                        value={pageDraft.draft.transport}
+                        onChange={(v) => pageDraft.patchDraft({ transport: v as McpPageDraft["transport"] })}
+                      />
+                    </Field>
                   </div>
-                </div>
-                <Field label={t("hand.detail.propTransport", "传输方式")} htmlFor={`${idPrefix}-transport`}>
-                  <Select
-                    id={`${idPrefix}-transport`}
-                    ariaLabel={t("hand.detail.propTransport", "传输方式")}
-                    options={transportOptions}
-                    value={pageDraft.draft.transport}
-                    onChange={(v) => pageDraft.patchDraft({ transport: v as McpPageDraft["transport"] })}
-                  />
-                </Field>
-                {pageDraft.draft.transport === "stdio" ? (
-                  <>
-                    <div className="sp-form-row">
+                  {pageDraft.draft.transport === "stdio" ? (
+                    <>
                       <Field
                         label={t("hand.detail.propCommand", "执行入口")}
                         htmlFor={`${idPrefix}-cmd`}
@@ -1276,34 +1256,17 @@ function McpDetailView(props: ResourceDetailProps & { data: McpDetail; usage: Co
                           onSplit={(next) => pageDraft.patchDraft(next)}
                         />
                       </Field>
-                      <McpCwdField
-                        id={`${idPrefix}-cwd`}
-                        value={pageDraft.draft.cwd}
-                        onChange={(next) => pageDraft.patchDraft({ cwd: next })}
-                      />
-                    </div>
-                    <Field label={t("hand.form.argsLabel", "启动参数（每行一项）")} htmlFor={`${idPrefix}-args`}>
-                      <textarea
-                        id={`${idPrefix}-args`}
-                        className="sp-textarea sp-input--mono"
-                        rows={4}
-                        value={pageDraft.draft.argsText}
-                        onChange={(e) => pageDraft.patchDraft({ argsText: e.target.value })}
-                      />
-                    </Field>
-                    <Field label={t("hand.form.envKeysLabel", "环境变量凭据键名（每行一个，值在「凭据与检测」存入 Vault）")} htmlFor={`${idPrefix}-env`}>
-                      <textarea
-                        id={`${idPrefix}-env`}
-                        className="sp-textarea sp-input--mono"
-                        rows={3}
-                        value={pageDraft.draft.envText}
-                        placeholder="GITHUB_TOKEN"
-                        onChange={(e) => pageDraft.patchDraft({ envText: e.target.value })}
-                      />
-                    </Field>
-                  </>
-                ) : (
-                  <>
+                      <Field label={t("hand.form.argsLabel", "启动参数（每行一项）")} htmlFor={`${idPrefix}-args`}>
+                        <textarea
+                          id={`${idPrefix}-args`}
+                          className="sp-textarea sp-input--mono"
+                          rows={4}
+                          value={pageDraft.draft.argsText}
+                          onChange={(e) => pageDraft.patchDraft({ argsText: e.target.value })}
+                        />
+                      </Field>
+                    </>
+                  ) : (
                     <Field
                       label={t("hand.detail.propUrl", "服务地址")}
                       htmlFor={`${idPrefix}-url`}
@@ -1321,6 +1284,88 @@ function McpDetailView(props: ResourceDetailProps & { data: McpDetail; usage: Co
                         onChange={(e) => pageDraft.patchDraft({ url: e.target.value })}
                       />
                     </Field>
+                  )}
+                </div>
+              </ConfigSectionCard>
+
+              <AdvancedSection
+                id={`hand-mcp-detail-adv-${data.id}`}
+                title={t("hand.adv.mcpDetailMore", "标识、工作目录与凭据键名声明")}
+                dirty={
+                  pageDraft.draft.targetId !== pageDraft.baseline.targetId ||
+                  pageDraft.draft.cwd !== pageDraft.baseline.cwd ||
+                  pageDraft.draft.envText !== pageDraft.baseline.envText ||
+                  pageDraft.draft.headersText !== pageDraft.baseline.headersText
+                }
+                summaryItems={[
+                  ...(pageDraft.draft.transport === "stdio" && pageDraft.draft.cwd.trim()
+                    ? [{ key: "cwd", label: t("hand.adv.sum.cwd", "专属目录") }]
+                    : []),
+                  ...(draftBindings.length > 0
+                    ? [{ key: "creds", label: t("hand.adv.sum.creds", "凭据 {count}项", { count: draftBindings.length }) }]
+                    : []),
+                ] satisfies AdvancedSummaryItem[]}
+              >
+                <div className="sp-form">
+                  <PropList
+                    items={[
+                      {
+                        label: t("hand.detail.propResourceId", "资源 ID"),
+                        value: (
+                          <TargetIdCopyValue
+                            targetId={data.id}
+                            copied={copiedKey === "resource"}
+                            dataAction="copy-mcp-resource-id"
+                            buttonLabel={t("hand.action.copyResourceId", "复制资源 ID")}
+                            onCopy={(val) => void handleCopyId(val, "resource")}
+                          />
+                        ),
+                        mono: true,
+                      },
+                    ]}
+                  />
+                  <div className="hand-target-id-row">
+                    <ResourceIdField
+                      id={`${idPrefix}-target`}
+                      name="targetId"
+                      label={
+                        <>
+                          {t("hand.detail.propTargetId", "目标标识")}
+                          <AiContextIndicator tooltip={t("hand.aiTip.mcpTargetId", "该标识作为 MCP 工具命名空间前缀提供给 AI（连接命令、地址与密钥本身不进入对话上下文）")} />
+                        </>
+                      }
+                      value={pageDraft.draft.targetId}
+                      onChange={(next) => pageDraft.patchDraft({ targetId: next })}
+                      required={false}
+                      resetKey={data.id}
+                      hint=""
+                    />
+                    <CopyTargetIdButton
+                      value={pageDraft.draft.targetId.trim() || data.targetId}
+                      copied={copiedKey === "target"}
+                      dataAction="copy-mcp-id"
+                      onCopy={(val) => void handleCopyId(val, "target")}
+                    />
+                  </div>
+                  {pageDraft.draft.transport === "stdio" ? (
+                    <>
+                      <McpCwdField
+                        id={`${idPrefix}-cwd`}
+                        value={pageDraft.draft.cwd}
+                        onChange={(next) => pageDraft.patchDraft({ cwd: next })}
+                      />
+                      <Field label={t("hand.form.envKeysLabel", "环境变量凭据键名（每行一个，值在「凭据与检测」存入 Vault）")} htmlFor={`${idPrefix}-env`}>
+                        <textarea
+                          id={`${idPrefix}-env`}
+                          className="sp-textarea sp-input--mono"
+                          rows={3}
+                          value={pageDraft.draft.envText}
+                          placeholder="GITHUB_TOKEN"
+                          onChange={(e) => pageDraft.patchDraft({ envText: e.target.value })}
+                        />
+                      </Field>
+                    </>
+                  ) : (
                     <Field label={t("hand.form.headerKeysLabel", "请求头凭据键名（每行一个，值在「凭据与检测」存入 Vault）")} htmlFor={`${idPrefix}-headers`}>
                       <textarea
                         id={`${idPrefix}-headers`}
@@ -1331,10 +1376,10 @@ function McpDetailView(props: ResourceDetailProps & { data: McpDetail; usage: Co
                         onChange={(e) => pageDraft.patchDraft({ headersText: e.target.value })}
                       />
                     </Field>
-                  </>
-                )}
-              </div>
-            </ConfigSectionCard>
+                  )}
+                </div>
+              </AdvancedSection>
+            </>
           )}
         </ConfigSubTabPanel>
 

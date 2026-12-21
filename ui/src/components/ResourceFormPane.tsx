@@ -1,13 +1,12 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import {
+  AdvancedSection,
   AiContextIndicator,
   Button,
   ConfigSectionCard,
-  CreateGuideBanner,
   DetailBar,
   DirectoryPickerField,
   Field,
-  LockedPreviewGrid,
   PageSaveBar,
   ResourceIdField,
   Select,
@@ -345,11 +344,6 @@ export function SkillFormPane({
       <DetailBar
         leading={<FormLeadingBadge kind="skill" />}
         title={existing ? t("hand.form.skillEditTitle", "编辑 {name}", { name: existing.name }) : t("hand.form.skillCreateTitle", "导入 Skill")}
-        subtitle={
-          existing
-            ? t("hand.form.skillEditSub", "修改后写入开放目录，正在运行的会话继续使用冻结副本。")
-            : t("hand.form.skillCreateSub", "从本地目录或 SKILL.md 正文导入到开放目录。")
-        }
         onBack={onBack}
       />
 
@@ -362,16 +356,9 @@ export function SkillFormPane({
           void handleSubmit();
         }}
       >
-        {!existing && (
-          <CreateGuideBanner>
-            {t("hand.form.skillGuide", "支持扫描本地目录（含 SKILL.md 与附件）或直接粘贴正文；导入后可在详情页继续维护我的标签与所属组合。")}
-          </CreateGuideBanner>
-        )}
-
         <ConfigSectionCard
           dirty={dirty}
           title={existing ? t("hand.form.skillSectionEdit", "Skill 基本信息与正文") : t("hand.form.skillSectionCreate", "来源与基本信息")}
-          footHint={t("hand.form.footHint", "Esc 可快捷取消，未保存改动会弹出确认。")}
         >
           <div className="sp-form">
             {!existing && (
@@ -437,54 +424,24 @@ export function SkillFormPane({
               </div>
             )}
 
-            <div className="sp-form-row">
-              <Field
-                label={existing ? t("hand.form.displayName", "显示名称") : t("hand.form.displayNameAuto", "显示名称（目录导入可留空自动识别）")}
-                htmlFor={`${idPrefix}-name`}
-                fieldId={`${idPrefix}-name`}
-                required={Boolean(existing) || sourceMode === "content"}
-                error={skillNameError}
-                reserveMessageSlot
-              >
-                <input
-                  id={`${idPrefix}-name`}
-                  className="sp-input"
-                  name="name"
-                  value={name}
-                  aria-invalid={Boolean(skillNameError) || undefined}
-                  placeholder="code-review"
-                  onChange={(e) => pageDraft.patchDraft({ name: e.target.value })}
-                />
-              </Field>
-              <ResourceIdField
-                id={`${idPrefix}-target`}
-                name="targetId"
-                label={
-                  <>
-                    {t("hand.form.targetIdOpt", "工具标识（可选）")}
-                    <AiContextIndicator tooltip={t("hand.aiTip.skillTargetId", "该标识作为 Skill 名称与调用入口提供给 AI")} />
-                  </>
-                }
-                value={targetId}
-                onChange={(next) => pageDraft.patchDraft({ targetId: next })}
-                sourceName={existing ? undefined : name}
-                fallbackPrefix="skill"
-                existingIds={existing ? undefined : existingIds}
-                required={false}
-                resetKey={`${existing?.id ?? "new"}:${inspectTick}`}
-                placeholder={t("hand.form.targetIdHint", "留空按名称自动生成")}
+            <Field
+              label={existing ? t("hand.form.displayName", "显示名称") : t("hand.form.displayNameAuto", "显示名称（目录导入可留空自动识别）")}
+              htmlFor={`${idPrefix}-name`}
+              fieldId={`${idPrefix}-name`}
+              required={Boolean(existing) || sourceMode === "content"}
+              error={skillNameError}
+              reserveMessageSlot
+            >
+              <input
+                id={`${idPrefix}-name`}
+                className="sp-input"
+                name="name"
+                value={name}
+                aria-invalid={Boolean(skillNameError) || undefined}
+                placeholder="code-review"
+                onChange={(e) => pageDraft.patchDraft({ name: e.target.value })}
               />
-            </div>
-
-            {!existing && (
-              <UserTagEditor
-                itemKey="skill-create-draft"
-                label={t("hand.form.myTagsDraft", "我的标签（选填，随主保存写入）")}
-                userTags={userTags}
-                suggestions={allTags}
-                onChange={(next) => pageDraft.patchDraft({ userTags: next })}
-              />
-            )}
+            </Field>
 
             {(existing || sourceMode === "content") && (
               <Field
@@ -512,6 +469,48 @@ export function SkillFormPane({
                 />
               </Field>
             )}
+
+            <AdvancedSection
+              id={existing ? "hand-skill-edit-adv" : "hand-skill-create-adv"}
+              title={existing ? t("hand.adv.targetIdOnly", "自定义工具标识") : t("hand.adv.targetIdAndTags", "自定义工具标识与标签")}
+              hasError={!skillIdCheck.valid}
+              summaryItems={[
+                ...(targetId.trim() ? [{ key: "id", label: t("hand.adv.sum.customId", "自定标识") }] : []),
+                ...(!existing && userTags.length > 0
+                  ? [{ key: "tags", label: t("hand.adv.sum.tags", "标签 {count}", { count: userTags.length }) }]
+                  : []),
+              ]}
+            >
+              <div className="sp-form">
+                <ResourceIdField
+                  id={`${idPrefix}-target`}
+                  name="targetId"
+                  label={
+                    <>
+                      {t("hand.form.targetIdOpt", "工具标识（可选）")}
+                      <AiContextIndicator tooltip={t("hand.aiTip.skillTargetId", "该标识作为 Skill 名称与调用入口提供给 AI")} />
+                    </>
+                  }
+                  value={targetId}
+                  onChange={(next) => pageDraft.patchDraft({ targetId: next })}
+                  sourceName={existing ? undefined : name}
+                  fallbackPrefix="skill"
+                  existingIds={existing ? undefined : existingIds}
+                  required={false}
+                  resetKey={`${existing?.id ?? "new"}:${inspectTick}`}
+                  placeholder={t("hand.form.targetIdHint", "留空按名称自动生成")}
+                />
+                {!existing && (
+                  <UserTagEditor
+                    itemKey="skill-create-draft"
+                    label={t("hand.form.myTagsDraft", "我的标签（选填，随主保存写入）")}
+                    userTags={userTags}
+                    suggestions={allTags}
+                    onChange={(next) => pageDraft.patchDraft({ userTags: next })}
+                  />
+                )}
+              </div>
+            </AdvancedSection>
           </div>
         </ConfigSectionCard>
       </form>
@@ -843,11 +842,6 @@ export function McpFormPane({
       <DetailBar
         leading={<FormLeadingBadge kind="mcp" />}
         title={existing ? t("hand.form.mcpEditTitle", "编辑 {name}", { name: existing.name }) : t("hand.form.mcpCreateTitle", "登记 MCP")}
-        subtitle={
-          existing
-            ? t("hand.form.mcpEditSub", "更新命令、地址或凭据键名后，请重新核对并签认执行目标。")
-            : t("hand.form.mcpCreateSub", "公开声明落开放目录，敏感密钥直写本机加密 Vault。")
-        }
         onBack={onBack}
         meta={<span className="hand-badge hand-badge--mcp">{transport.toUpperCase()}</span>}
       />
@@ -861,17 +855,12 @@ export function McpFormPane({
           void handleSubmit();
         }}
       >
-        <CreateGuideBanner>
-          {t("hand.form.mcpGuide", "公开配置存入 ~/.hikoo/mcp/；初始密钥仅暂驻内存并直写本机加密 Vault，保存、取消或离开即刻清空。")}
-        </CreateGuideBanner>
-
         <ConfigSectionCard
           dirty={dirty}
           title={t("hand.form.mcpSection", "连接与传输配置")}
-          footHint={t("hand.form.footHint", "Esc 可快捷取消，未保存改动会弹出确认。")}
         >
           <div className="sp-form">
-            <div className="hand-inline-mcp-head">
+            <div className="sp-form-row">
               <Field
                 label={t("hand.form.name", "名称")}
                 htmlFor={`${idPrefix}-name`}
@@ -890,29 +879,6 @@ export function McpFormPane({
                   onChange={(e) => pageDraft.patchDraft({ name: e.target.value })}
                 />
               </Field>
-              <ResourceIdField
-                id={`${idPrefix}-target`}
-                name="targetId"
-                label={
-                  <>
-                    {t("hand.form.targetIdOpt", "工具标识（可选）")}
-                    <AiContextIndicator
-                      tooltip={t(
-                        "hand.aiTip.mcpTargetId",
-                        "该标识作为 MCP 工具命名空间前缀提供给 AI（连接命令、地址与密钥本身不进入对话上下文）",
-                      )}
-                    />
-                  </>
-                }
-                value={targetId}
-                onChange={(next) => pageDraft.patchDraft({ targetId: next })}
-                sourceName={existing ? undefined : name}
-                fallbackPrefix="mcp"
-                existingIds={existing ? undefined : existingIds}
-                required={false}
-                resetKey={existing?.id ?? "new"}
-                placeholder={t("hand.form.targetIdHint", "留空按名称自动生成")}
-              />
               <Field label={t("hand.form.transport", "传输方式")} htmlFor={`${idPrefix}-transport`}>
                 <Select
                   id={`${idPrefix}-transport`}
@@ -924,51 +890,32 @@ export function McpFormPane({
               </Field>
             </div>
 
-            {!existing && (
-              <UserTagEditor
-                itemKey="mcp-create-draft"
-                label={t("hand.form.myTagsDraft", "我的标签（选填，随主保存写入）")}
-                userTags={userTags}
-                suggestions={allTags}
-                onChange={(next) => pageDraft.patchDraft({ userTags: next })}
-              />
-            )}
-
             {transport === "stdio" ? (
               <div className="sp-form">
-                <div className="sp-form-row">
-                  <Field
-                    label={t("hand.form.command", "可执行命令")}
-                    htmlFor={`${idPrefix}-cmd`}
-                    fieldId={`${idPrefix}-cmd`}
-                    required
-                    error={mcpCommandError}
-                    reserveMessageSlot
-                  >
-                    <input
-                      id={`${idPrefix}-cmd`}
-                      className="sp-input sp-input--mono"
-                      name="command"
-                      value={command}
-                      aria-invalid={Boolean(mcpCommandError) || undefined}
-                      placeholder={t("hand.form.commandPh", "例如：npx、uvx 或 node")}
-                      onChange={(e) => pageDraft.patchDraft({ command: e.target.value })}
-                    />
-                    <McpStdioSplitBar
-                      command={command}
-                      argsText={argsText}
-                      onSplit={(next) => pageDraft.patchDraft(next)}
-                    />
-                  </Field>
-                  <McpCwdField
-                    id={`${idPrefix}-cwd`}
-                    name="cwd"
-                    value={cwd}
-                    onChange={(next) => pageDraft.patchDraft({ cwd: next })}
+                <Field
+                  label={t("hand.form.command", "可执行命令")}
+                  htmlFor={`${idPrefix}-cmd`}
+                  fieldId={`${idPrefix}-cmd`}
+                  required
+                  error={mcpCommandError}
+                  reserveMessageSlot
+                >
+                  <input
+                    id={`${idPrefix}-cmd`}
+                    className="sp-input sp-input--mono"
+                    name="command"
+                    value={command}
+                    aria-invalid={Boolean(mcpCommandError) || undefined}
+                    placeholder={t("hand.form.commandPh", "例如：npx、uvx 或 node")}
+                    onChange={(e) => pageDraft.patchDraft({ command: e.target.value })}
                   />
-                </div>
-                <div className="sp-form-row">
-                  <Field label={t("hand.form.args", "启动参数（每行一个，可选）")} htmlFor={`${idPrefix}-args`}>
+                  <McpStdioSplitBar
+                    command={command}
+                    argsText={argsText}
+                    onSplit={(next) => pageDraft.patchDraft(next)}
+                  />
+                </Field>
+                <Field label={t("hand.form.args", "启动参数（每行一个，可选）")} htmlFor={`${idPrefix}-args`}>
                     <textarea
                       id={`${idPrefix}-args`}
                       className="sp-textarea sp-input--mono hand-textarea-compact"
@@ -978,35 +925,7 @@ export function McpFormPane({
                       placeholder={"-y\n@modelcontextprotocol/server-filesystem"}
                       onChange={(e) => pageDraft.patchDraft({ argsText: e.target.value })}
                     />
-                  </Field>
-                  <details
-                    className="hand-advanced-fold"
-                    data-mcp-advanced="credentials"
-                    open={Boolean(envText.trim() || mcpCredKeyError || hasSecretDraft) || undefined}
-                  >
-                    <summary>{t("hand.form.advancedCredsSummary", "高级 · 密钥环境变量 / 请求头与凭据声明（可选）")}</summary>
-                    <div className="hand-advanced-fold-body">
-                      <Field
-                        label={t("hand.form.envKeys", "Vault 环境变量键名（每行一个）")}
-                        htmlFor={`${idPrefix}-env`}
-                        fieldId={`${idPrefix}-env`}
-                        error={mcpCredKeyError}
-                        reserveMessageSlot
-                      >
-                        <textarea
-                          id={`${idPrefix}-env`}
-                          className="sp-textarea sp-input--mono hand-textarea-compact"
-                          name="env"
-                          rows={3}
-                          value={envText}
-                          aria-invalid={Boolean(mcpCredKeyError) || undefined}
-                          placeholder="GITHUB_TOKEN"
-                          onChange={(e) => pageDraft.patchDraft({ envText: e.target.value })}
-                        />
-                      </Field>
-                    </div>
-                  </details>
-                </div>
+                </Field>
               </div>
             ) : (
               <div className="sp-form">
@@ -1028,93 +947,151 @@ export function McpFormPane({
                     onChange={(e) => pageDraft.patchDraft({ url: e.target.value })}
                   />
                 </Field>
-                <details
-                  className="hand-advanced-fold"
-                  data-mcp-advanced="credentials"
-                  open={Boolean(headersText.trim() || mcpCredKeyError || hasSecretDraft) || undefined}
-                >
-                  <summary>{t("hand.form.advancedCredsSummary", "高级 · 密钥环境变量 / 请求头与凭据声明（可选）")}</summary>
-                  <div className="hand-advanced-fold-body">
-                    <Field
-                      label={t("hand.form.headerKeys", "需要 Vault 注入的请求头键名（每行一个）")}
-                      htmlFor={`${idPrefix}-headers`}
-                      fieldId={`${idPrefix}-headers`}
-                      error={mcpCredKeyError}
-                      reserveMessageSlot
-                    >
-                      <textarea
-                        id={`${idPrefix}-headers`}
-                        className="sp-textarea sp-input--mono"
-                        name="headers"
-                        rows={3}
-                        value={headersText}
-                        aria-invalid={Boolean(mcpCredKeyError) || undefined}
-                        placeholder="Authorization"
-                        onChange={(e) => pageDraft.patchDraft({ headersText: e.target.value })}
-                      />
-                    </Field>
-                  </div>
-                </details>
               </div>
             )}
 
-            {parsedKeys.length > 0 && (
-              <div className="hand-inline-secrets">
-                <span className="sp-field-label">
-                  {t("hand.form.inlineSecrets", "就地录入初始密钥（仅驻内存 · 直写本机加密 Vault）")}
-                </span>
-                {parsedKeys.map((key) => {
-                  const alreadySet = existingConfiguredSet.has(key);
-                  const plain = Boolean(showDraftPlain[key]);
-                  return (
-                    <Field key={key} label={key} htmlFor={`${idPrefix}-sec-${key}`}>
-                      <div className="hand-inline-input-row">
-                        <input
-                          id={`${idPrefix}-sec-${key}`}
-                          className="sp-input sp-input--mono"
-                          type={plain ? "text" : "password"}
-                          autoComplete="off"
-                          value={secretDrafts[key] ?? ""}
-                          placeholder={
-                            alreadySet
-                              ? t("hand.form.secretExistsPh", "Vault 已存（留空保持不变，输入即覆盖）")
-                              : t("hand.form.secretLaterPh", "留空可稍后在 MCP 详情页录入")
-                          }
-                          onChange={(e) => updateSecretDraft(key, e.target.value)}
+            <AdvancedSection
+              id={existing ? "hand-mcp-edit-adv" : "hand-mcp-create-adv"}
+              title={existing ? t("hand.adv.mcpDetailMore", "标识、工作目录与凭据键名声明") : t("hand.adv.mcpMore", "标识、工作目录、凭据声明与标签")}
+              defaultOpen={Boolean(hasSecretDraft)}
+              hasError={Boolean(!mcpIdCheck.valid || mcpCredKeyError)}
+              summaryItems={[
+                ...(targetId.trim() ? [{ key: "id", label: t("hand.adv.sum.customId", "自定标识") }] : []),
+                ...(transport === "stdio" && cwd.trim() ? [{ key: "cwd", label: t("hand.adv.sum.cwd", "专属目录") }] : []),
+                ...(parsedKeys.length > 0
+                  ? [{ key: "creds", label: t("hand.adv.sum.creds", "凭据 {count}项", { count: parsedKeys.length }) }]
+                  : []),
+                ...(!existing && userTags.length > 0
+                  ? [{ key: "tags", label: t("hand.adv.sum.tags", "标签 {count}", { count: userTags.length }) }]
+                  : []),
+              ]}
+            >
+              <div className="sp-form">
+                <div className={transport === "stdio" ? "sp-form-row" : undefined}>
+                  <ResourceIdField
+                    id={`${idPrefix}-target`}
+                    name="targetId"
+                    label={
+                      <>
+                        {t("hand.form.targetIdOpt", "工具标识（可选）")}
+                        <AiContextIndicator
+                          tooltip={t(
+                            "hand.aiTip.mcpTargetId",
+                            "该标识作为 MCP 工具命名空间前缀提供给 AI（连接命令、地址与密钥本身不进入对话上下文）",
+                          )}
                         />
-                        <Button
-                          size="small"
-                          variant="quiet"
-                          onClick={() => setShowDraftPlain((prev) => ({ ...prev, [key]: !prev[key] }))}
-                        >
-                          {plain ? t("hand.secrets.mask", "掩码") : t("hand.secrets.plain", "明文")}
-                        </Button>
-                      </div>
-                    </Field>
-                  );
-                })}
+                      </>
+                    }
+                    value={targetId}
+                    onChange={(next) => pageDraft.patchDraft({ targetId: next })}
+                    sourceName={existing ? undefined : name}
+                    fallbackPrefix="mcp"
+                    existingIds={existing ? undefined : existingIds}
+                    required={false}
+                    resetKey={existing?.id ?? "new"}
+                    placeholder={t("hand.form.targetIdHint", "留空按名称自动生成")}
+                  />
+                  {transport === "stdio" && (
+                    <McpCwdField
+                      id={`${idPrefix}-cwd`}
+                      name="cwd"
+                      value={cwd}
+                      onChange={(next) => pageDraft.patchDraft({ cwd: next })}
+                    />
+                  )}
+                </div>
+
+                {transport === "stdio" ? (
+                  <Field
+                    label={t("hand.form.envKeys", "Vault 环境变量键名（每行一个）")}
+                    htmlFor={`${idPrefix}-env`}
+                    fieldId={`${idPrefix}-env`}
+                    error={mcpCredKeyError}
+                    reserveMessageSlot
+                  >
+                    <textarea
+                      id={`${idPrefix}-env`}
+                      className="sp-textarea sp-input--mono hand-textarea-compact"
+                      name="env"
+                      rows={3}
+                      value={envText}
+                      aria-invalid={Boolean(mcpCredKeyError) || undefined}
+                      placeholder="GITHUB_TOKEN"
+                      onChange={(e) => pageDraft.patchDraft({ envText: e.target.value })}
+                    />
+                  </Field>
+                ) : (
+                  <Field
+                    label={t("hand.form.headerKeys", "需要 Vault 注入的请求头键名（每行一个）")}
+                    htmlFor={`${idPrefix}-headers`}
+                    fieldId={`${idPrefix}-headers`}
+                    error={mcpCredKeyError}
+                    reserveMessageSlot
+                  >
+                    <textarea
+                      id={`${idPrefix}-headers`}
+                      className="sp-textarea sp-input--mono"
+                      name="headers"
+                      rows={3}
+                      value={headersText}
+                      aria-invalid={Boolean(mcpCredKeyError) || undefined}
+                      placeholder="Authorization"
+                      onChange={(e) => pageDraft.patchDraft({ headersText: e.target.value })}
+                    />
+                  </Field>
+                )}
+
+                {parsedKeys.length > 0 && (
+                  <div className="hand-inline-secrets">
+                    <span className="sp-field-label">
+                      {t("hand.form.inlineSecrets", "就地录入初始密钥（仅驻内存 · 直写本机加密 Vault）")}
+                    </span>
+                    {parsedKeys.map((key) => {
+                      const alreadySet = existingConfiguredSet.has(key);
+                      const plain = Boolean(showDraftPlain[key]);
+                      return (
+                        <Field key={key} label={key} htmlFor={`${idPrefix}-sec-${key}`}>
+                          <div className="hand-inline-input-row">
+                            <input
+                              id={`${idPrefix}-sec-${key}`}
+                              className="sp-input sp-input--mono"
+                              type={plain ? "text" : "password"}
+                              autoComplete="off"
+                              value={secretDrafts[key] ?? ""}
+                              placeholder={
+                                alreadySet
+                                  ? t("hand.form.secretExistsPh", "Vault 已存（留空保持不变，输入即覆盖）")
+                                  : t("hand.form.secretLaterPh", "留空可稍后在 MCP 详情页录入")
+                              }
+                              onChange={(e) => updateSecretDraft(key, e.target.value)}
+                            />
+                            <Button
+                              size="small"
+                              variant="quiet"
+                              onClick={() => setShowDraftPlain((prev) => ({ ...prev, [key]: !prev[key] }))}
+                            >
+                              {plain ? t("hand.secrets.mask", "掩码") : t("hand.secrets.plain", "明文")}
+                            </Button>
+                          </div>
+                        </Field>
+                      );
+                    })}
+                  </div>
+                )}
+
+                {!existing && (
+                  <UserTagEditor
+                    itemKey="mcp-create-draft"
+                    label={t("hand.form.myTagsDraft", "我的标签（选填，随主保存写入）")}
+                    userTags={userTags}
+                    suggestions={allTags}
+                    onChange={(next) => pageDraft.patchDraft({ userTags: next })}
+                  />
+                )}
               </div>
-            )}
+            </AdvancedSection>
           </div>
         </ConfigSectionCard>
-
-        {!existing && (
-          <LockedPreviewGrid
-            lockedLabel={t("hand.pill.afterCreate", "创建后可配置")}
-            items={[
-              {
-                id: "target-signoff",
-                title: t("hand.form.mcpLocked1Title", "目标签认与连接检查"),
-                description: t("hand.form.mcpLocked1Desc", "创建后可选择本机 Harness 核验执行摘要、签认绑定并即时测试工具列表。"),
-              },
-              {
-                id: "combo-usage",
-                title: t("hand.form.mcpLocked2Title", "组合编排与使用方追踪"),
-                description: t("hand.form.mcpLocked2Desc", "创建后可编入场景工具组合，并实时查看哪些身份与项目组正在使用。"),
-              },
-            ]}
-          />
-        )}
       </form>
 
       <PageSaveBar
@@ -1352,11 +1329,6 @@ export function CombinationFormPane({
             ? t("hand.form.comboEditTitle", "编辑组合：{name}", { name: existing.name })
             : t("hand.form.comboCreateTitle", "新建工具组合")
         }
-        subtitle={
-          existing
-            ? t("hand.form.comboEditSub", "保存后更新组合清单，使用方在下次会话解析时生效。")
-            : t("hand.form.comboCreateSub", "将常用 Skill 与 MCP 打包，供身份与项目组一键挂载。")
-        }
         onBack={onBack}
       />
 
@@ -1369,17 +1341,10 @@ export function CombinationFormPane({
           void handleSubmit();
         }}
       >
-        {!existing && (
-          <CreateGuideBanner>
-            {t("hand.form.comboGuide", "至少勾选 1 项 Skill 或 MCP；组合仅引用工具 ID，不会复制或改动原工具文件。")}
-          </CreateGuideBanner>
-        )}
-
         <ConfigSectionCard
           dirty={dirty}
           title={t("hand.form.comboSection", "组合信息与包含工具")}
           count={chosen.length}
-          footHint={t("hand.form.footHint", "Esc 可快捷取消，未保存改动会弹出确认。")}
         >
           <div className="sp-form">
             <div className="sp-form-row">
@@ -1412,16 +1377,6 @@ export function CombinationFormPane({
                 />
               </Field>
             </div>
-
-            {!existing && (
-              <UserTagEditor
-                itemKey="combo-create-draft"
-                label={t("hand.form.myTagsDraft", "我的标签（选填，随主保存写入）")}
-                userTags={userTags}
-                suggestions={allTags}
-                onChange={(next) => pageDraft.patchDraft({ userTags: next })}
-              />
-            )}
 
             <div className="sp-field is-required" data-field-id={`${idPrefix}-tools-filter`}>
               <div className="hand-checklist-head">
@@ -1515,6 +1470,26 @@ export function CombinationFormPane({
                 </div>
               </div>
             </div>
+
+            {!existing && (
+              <AdvancedSection
+                id="hand-combo-create-tags"
+                title={t("hand.detail.myTags", "我的标签")}
+                summaryItems={
+                  userTags.length > 0
+                    ? [{ key: "tags", label: t("hand.adv.sum.tags", "标签 {count}", { count: userTags.length }) }]
+                    : []
+                }
+              >
+                <UserTagEditor
+                  itemKey="combo-create-draft"
+                  label={t("hand.form.myTagsDraft", "我的标签（选填，随主保存写入）")}
+                  userTags={userTags}
+                  suggestions={allTags}
+                  onChange={(next) => pageDraft.patchDraft({ userTags: next })}
+                />
+              </AdvancedSection>
+            )}
           </div>
         </ConfigSectionCard>
       </form>

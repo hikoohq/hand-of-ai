@@ -21,6 +21,7 @@
 @import "@hikoo-core/ai-weaver-ui/styles/terminal.css";
 @import "@hikoo-core/ai-weaver-ui/styles/progressive-guide.css";
 @import "@hikoo-core/ai-weaver-ui/styles/config-card.css";
+@import "@hikoo-core/ai-weaver-ui/styles/declutter-primitives.css";
 @import "@hikoo-core/ai-weaver-ui/styles/responsive.css";
 @import "./styles/hand-ux17.css";
 
@@ -42,6 +43,12 @@ body {
 
 .hand-app-mount {
   height: 100%;
+}
+
+.hand-readonly-badge-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
 }
 
 .hand-root {

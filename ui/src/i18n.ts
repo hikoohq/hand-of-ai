@@ -719,6 +719,19 @@ const HAND_MESSAGES: MessageBundle = {
     "zh-CN": "请求头凭据键名（每行一个，值在「凭据与检测」存入 Vault）",
     en: "Header Credential Keys (one per line; store values in Vault under Secrets & Health)",
   },
+  // Config Declutter — <AdvancedSection> & <HelpTip> concise copy
+  "hand.pill.readonlyShort": { "zh-CN": "原生只读", en: "Read-only" },
+  "hand.adv.targetIdOnly": { "zh-CN": "自定义工具标识", en: "Custom Tool ID" },
+  "hand.adv.targetIdAndTags": { "zh-CN": "自定义工具标识与标签", en: "Custom Tool ID & Tags" },
+  "hand.adv.mcpMore": { "zh-CN": "标识、工作目录、凭据声明与标签", en: "Tool ID, Directory, Credentials & Tags" },
+  "hand.adv.mcpDetailMore": { "zh-CN": "标识、工作目录与凭据键名声明", en: "Tool ID, Directory & Credential Keys" },
+  "hand.adv.sum.customId": { "zh-CN": "自定标识", en: "Custom ID" },
+  "hand.adv.sum.cwd": { "zh-CN": "专属目录", en: "Custom dir" },
+  "hand.adv.sum.creds": { "zh-CN": "凭据 {count}项", en: "{count} keys" },
+  "hand.adv.sum.tags": { "zh-CN": "标签 {count}", en: "{count} tags" },
+  "hand.secrets.emptyFoldShort": { "zh-CN": "凭据绑定说明", en: "Credential Binding Note" },
+  "hand.target.diagShort": { "zh-CN": "执行目标核验与摘要诊断", en: "Target Verification & Digest" },
+  "hand.target.sumPending": { "zh-CN": "待签认", en: "Unapproved" },
 };
 
 i18n.register(HAND_MESSAGES);
