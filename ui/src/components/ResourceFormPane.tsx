@@ -25,12 +25,18 @@ import {
   credentialKeys,
   errorText,
   fieldOf,
+  mcpUrlErrorMessage,
   type CatalogItem,
   type CombinationRecord,
   type McpDetail,
   type ResourceKind,
   type SkillDetail,
 } from "../hand-types.js";
+import {
+  clearStaleAutoFilledSkillFields,
+  hasCommandWhitespace,
+  splitStdioCommandLine,
+} from "../hand-validation.js";
 import { t } from "../i18n.js";
 import { McpCwdField } from "./McpCwdField.js";
 
@@ -102,8 +108,9 @@ export function SkillFormPane({
     entityKey: existing?.id ?? "__create_skill__",
   });
   const { sourceMode, dirPath, name, targetId, userTags, content } = pageDraft.draft;
-  const targetIdRef = useRef(targetId);
-  targetIdRef.current = targetId;
+  const draftRef = useRef(pageDraft.draft);
+  draftRef.current = pageDraft.draft;
+  const autoFilledRef = useRef<{ name: string; targetId: string }>({ name: "", targetId: "" });
   const [inspectNote, setInspectNote] = useState("");
   const [inspectTick, setInspectTick] = useState(0);
   const [submitAttempted, setSubmitAttempted] = useState(false);
@@ -120,6 +127,7 @@ export function SkillFormPane({
 
   useEffect(() => {
     inspectSeqRef.current += 1;
+    autoFilledRef.current = { name: "", targetId: "" };
     setInspectNote("");
     setInspectTick(0);
     setSubmitAttempted(false);
@@ -169,15 +177,33 @@ export function SkillFormPane({
         count: info.fileCount,
         bytes: info.totalBytes,
       });
-      setInspectNote(note);
-      pageDraft.setDraft((prev) => ({
-        ...prev,
-        name: prev.name.trim() ? prev.name : info.name,
-        targetId: prev.targetId.trim() ? prev.targetId : info.targetId,
-      }));
-      if (!targetIdRef.current.trim()) {
+      const cur = draftRef.current;
+      const prevAuto = autoFilledRef.current;
+      const canFillName = !cur.name.trim() || (prevAuto.name !== "" && cur.name === prevAuto.name);
+      const canFillTarget = !cur.targetId.trim() || (prevAuto.targetId !== "" && cur.targetId === prevAuto.targetId);
+      const nextName = canFillName ? info.name : cur.name;
+      const nextTarget = canFillTarget ? info.targetId : cur.targetId;
+      const keptManual =
+        (!canFillName && cur.name.trim() !== info.name) ||
+        (!canFillTarget && cur.targetId.trim() !== info.targetId);
+      autoFilledRef.current = {
+        name: canFillName ? info.name : prevAuto.name,
+        targetId: canFillTarget ? info.targetId : prevAuto.targetId,
+      };
+      if (nextName !== cur.name || nextTarget !== cur.targetId) {
+        pageDraft.patchDraft({ name: nextName, targetId: nextTarget });
+      }
+      if (canFillTarget) {
         setInspectTick((n) => n + 1);
       }
+      setInspectNote(
+        keptManual
+          ? `${note} · ${t("hand.form.inspectManualMismatch", "检测到新目录「{name}」（{targetId}），已保留你手动修改的名称或标识。", {
+              name: info.name,
+              targetId: info.targetId,
+            })}`
+          : note,
+      );
       toast.push(
         info.warnings?.length
           ? { tone: "warn", title: t("hand.form.inspectWarn", "预检通过（含提示）"), text: info.warnings.join("；") }
@@ -425,10 +451,20 @@ export function SkillFormPane({
                     chooseLabel={t("hand.form.chooseDir", "选择目录…")}
                     onChange={(next) => {
                       inspectSeqRef.current += 1;
-                      pageDraft.patchDraft({ dirPath: next });
+                      const cleared = clearStaleAutoFilledSkillFields(draftRef.current, autoFilledRef.current);
+                      autoFilledRef.current = cleared.nextAutoFilled;
+                      const nextPatch = { dirPath: next, ...cleared.patch };
+                      draftRef.current = { ...draftRef.current, ...nextPatch };
+                      pageDraft.patchDraft(nextPatch);
                       setInspectNote("");
                     }}
                     onPick={(chosen) => {
+                      const cleared = clearStaleAutoFilledSkillFields(draftRef.current, autoFilledRef.current);
+                      autoFilledRef.current = cleared.nextAutoFilled;
+                      if (Object.keys(cleared.patch).length > 0) {
+                        draftRef.current = { ...draftRef.current, ...cleared.patch };
+                        pageDraft.patchDraft(cleared.patch);
+                      }
                       void runInspect(chosen);
                     }}
                   />
@@ -685,14 +721,14 @@ export function McpFormPane({
   };
 
   const mcpNameError = submitAttempted && !name.trim() ? t("hand.val.nameRequired", "请输入名称。") : undefined;
+  const mcpCommandHasWhitespace = transport === "stdio" && hasCommandWhitespace(command);
   const mcpCommandError =
     submitAttempted && transport === "stdio" && !command.trim()
       ? t("hand.val.commandRequired", "请输入可执行命令。")
       : undefined;
+  const mcpUrlRawError = transport !== "stdio" ? mcpUrlErrorMessage(url) : undefined;
   const mcpUrlError =
-    submitAttempted && transport !== "stdio" && !url.trim()
-      ? t("hand.val.urlRequired", "请输入服务地址 URL。")
-      : undefined;
+    transport !== "stdio" && (submitAttempted || url.trim().length > 0) ? mcpUrlRawError : undefined;
   const mcpCredKeyError = useMemo(() => {
     const raw = transport === "stdio" ? envText : headersText;
     if (!raw.trim()) return undefined;
@@ -737,11 +773,11 @@ export function McpFormPane({
         message: t("hand.val.commandRequired", "请输入可执行命令。"),
       });
     }
-    if (transport !== "stdio" && !url.trim()) {
+    if (transport !== "stdio" && mcpUrlRawError) {
       list.push({
         fieldId: `${idPrefix}-url`,
         label: t("hand.form.url", "服务地址 URL"),
-        message: t("hand.val.urlRequired", "请输入服务地址 URL。"),
+        message: mcpUrlRawError,
       });
     }
     if (mcpCredKeyError) {
@@ -755,7 +791,7 @@ export function McpFormPane({
       });
     }
     return list;
-  }, [command, idPrefix, locale, mcpCredKeyError, mcpIdCheck, name, transport, url]);
+  }, [command, idPrefix, locale, mcpCredKeyError, mcpIdCheck, mcpUrlRawError, name, transport]);
 
   useEffect(() => {
     if (shellRef.current) shellRef.current.inert = Boolean(exiting);
@@ -790,10 +826,9 @@ export function McpFormPane({
       focusFormField(`${idPrefix}-cmd`);
       return;
     }
-    if (transport !== "stdio" && !url.trim()) {
-      const msg = t("hand.val.urlRequired", "请输入服务地址 URL。");
-      setSubmitError(msg);
-      toast.push({ tone: "error", text: msg });
+    if (transport !== "stdio" && mcpUrlRawError) {
+      setSubmitError(mcpUrlRawError);
+      toast.push({ tone: "error", text: mcpUrlRawError });
       focusFormField(`${idPrefix}-url`);
       return;
     }
@@ -978,6 +1013,33 @@ export function McpFormPane({
                       placeholder={t("hand.form.commandPh", "例如：npx、uvx 或 node")}
                       onChange={(e) => pageDraft.patchDraft({ command: e.target.value })}
                     />
+                    {mcpCommandHasWhitespace && (() => {
+                      const split = splitStdioCommandLine(command, argsText);
+                      return (
+                        <div className="hand-cmd-split-bar" role="status">
+                          <span>
+                            {split
+                              ? t(
+                                  "hand.form.commandWhitespaceHint",
+                                  "可执行命令包含空格，请仅填程序名（如 npx、uvx），参数请放入下方「启动参数」栏。",
+                                )
+                              : t(
+                                  "hand.form.commandSplitManualHint",
+                                  "命令行含引号或反斜杠，无法自动拆分，请将程序名与各启动参数手动分行填入下方「启动参数」栏。",
+                                )}
+                          </span>
+                          {split && (
+                            <Button
+                              size="small"
+                              variant="primary"
+                              onClick={() => pageDraft.patchDraft({ command: split.command, argsText: split.argsText })}
+                            >
+                              {t("hand.form.splitCommandArgs", "一键拆分参数到启动参数栏")}
+                            </Button>
+                          )}
+                        </div>
+                      );
+                    })()}
                   </Field>
                   <McpCwdField
                     id={`${idPrefix}-cwd`}

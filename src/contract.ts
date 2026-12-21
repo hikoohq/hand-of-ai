@@ -8,7 +8,7 @@ import type { HarnessAssetSource, Issue } from "@hikoo-core/ai-scroll-spec";
 export type { HarnessAssetSource };
 
 export const PLUGIN_ID = "hikoo.hand-of-ai" as const;
-export const PLUGIN_NAME = "AI之手 · Hand of AI" as const;
+export const PLUGIN_NAME = "工具 · Tools" as const;
 export const PLUGIN_VERSION = "0.1.3" as const;
 
 export const TOOLING_CAPABILITY = "tooling" as const;

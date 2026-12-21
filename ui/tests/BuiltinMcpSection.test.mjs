@@ -5,11 +5,14 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
-import { build } from "esbuild";
+import { build, stop } from "esbuild";
 
-test("BuiltinMcpSection renders read-only system MCP servers, filters by server or tool, and hides when empty", async (t) => {
+test("BuiltinMcpSection & BuiltinMcpDetail render compact selectable list and wide right-pane read-only detail (#41)", async (t) => {
   const tmp = await mkdtemp(join(tmpdir(), "hand-builtin-mcp-"));
-  t.after(() => rm(tmp, { recursive: true, force: true }));
+  t.after(async () => {
+    await stop();
+    await rm(tmp, { recursive: true, force: true });
+  });
   const outfile = join(tmp, "builtin.cjs");
   const require = createRequire(import.meta.url);
   const reactRoot = dirname(require.resolve("react/package.json"));
@@ -28,7 +31,7 @@ test("BuiltinMcpSection renders read-only system MCP servers, filters by server 
       contents: `
       import { renderToStaticMarkup } from "react-dom/server";
       import { UiBridgeProvider } from "@hikoo-core/ai-weaver-ui/react";
-      import { BuiltinMcpSection, filterBuiltinMcps } from "../src/components/BuiltinMcpSection.tsx";
+      import { BuiltinMcpDetail, BuiltinMcpSection, filterBuiltinMcps } from "../src/components/BuiltinMcpSection.tsx";
       import { t } from "../src/i18n.ts";
       import { i18n } from "@hikoo-core/ai-weaver-ui";
       const bridge = {
@@ -60,10 +63,17 @@ test("BuiltinMcpSection renders read-only system MCP servers, filters by server 
           ],
         },
       ];
-      export function renderList(items, query = "") {
+      export function renderList(items, query = "", selectedName = null) {
         return renderToStaticMarkup(
           <UiBridgeProvider bridge={bridge} scrollbars="native">
-            <BuiltinMcpSection items={items} filterQuery={query} />
+            <BuiltinMcpSection items={items} filterQuery={query} selectedName={selectedName} />
+          </UiBridgeProvider>,
+        );
+      }
+      export function renderDetail(item) {
+        return renderToStaticMarkup(
+          <UiBridgeProvider bridge={bridge} scrollbars="native">
+            <BuiltinMcpDetail item={item} />
           </UiBridgeProvider>,
         );
       }
@@ -71,19 +81,27 @@ test("BuiltinMcpSection renders read-only system MCP servers, filters by server 
     `,
     },
   });
-  const { sample, renderList, filterBuiltinMcps, t: tr, i18n } = require(outfile);
+  const { sample, renderList, renderDetail, filterBuiltinMcps, t: tr, i18n } = require(outfile);
 
-  const html = renderList(sample);
+  const html = renderList(sample, "", "hikoo-secretary");
   assert.match(html, /系统内置 MCP/);
   assert.match(html, /系统按角色自动注入 · 不可删改/);
   assert.match(html, /hikoo-group-chat/);
   assert.match(html, /hikoo-secretary/);
+  assert.match(html, /v0\.4\.16/);
   assert.match(html, /2 个工具/);
   assert.match(html, /1 个工具/);
-  assert.match(html, /data-collapsible-doc-block="true"/);
-  assert.match(html, /aria-expanded="false"/);
-  assert.doesNotMatch(html, /read_previous_context/, "collapsed by default via CollapsibleDocBlock");
+  assert.match(html, /aria-pressed="true"/);
+  assert.doesNotMatch(html, /data-collapsible-doc-block="true"/, "no narrow left-pane inline accordion");
+  assert.doesNotMatch(html, /read_previous_context/, "tools render in wide right detail pane instead of narrow list");
   assert.doesNotMatch(html, /删除|编辑|保存/);
+
+  const detailHtml = renderDetail(sample[1]);
+  assert.match(detailHtml, /data-builtin-mcp-detail="hikoo-secretary"/);
+  assert.match(detailHtml, /read_previous_context/);
+  assert.match(detailHtml, /只读/);
+  assert.match(detailHtml, /v0\.4\.16/);
+  assert.doesNotMatch(detailHtml, /删除|编辑|保存/);
 
   assert.equal(filterBuiltinMcps(sample, "read_previous_context").length, 1);
   assert.equal(filterBuiltinMcps(sample, "read_previous_context")[0].name, "hikoo-secretary");

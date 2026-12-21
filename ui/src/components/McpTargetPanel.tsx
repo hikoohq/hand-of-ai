@@ -25,19 +25,23 @@ import { t } from "../i18n.js";
 export interface McpTargetPanelProps {
   mcp: McpDetail;
   missingSecretKeys: readonly string[];
+  detailRefreshTick?: number;
   harnessRefreshTick: number;
   pendingCheck?: boolean;
   onConsumePendingCheck?: () => void;
   onJumpHarnessTab?: () => void;
+  onEditConnection?: () => void;
 }
 
 export function McpTargetPanel({
   mcp,
   missingSecretKeys,
+  detailRefreshTick = 0,
   harnessRefreshTick,
   pendingCheck = false,
   onConsumePendingCheck,
   onJumpHarnessTab,
+  onEditConnection,
 }: McpTargetPanelProps) {
   useUiLocale();
   const bridge = useUiBridge();
@@ -49,6 +53,7 @@ export function McpTargetPanel({
   const [harnessesReady, setHarnessesReady] = useState(false);
   const [harnessId, setHarnessId] = useState("");
   const [preview, setPreview] = useState<McpPreviewResult | null>(null);
+  const [previewError, setPreviewError] = useState<unknown>(null);
   const [previewReadyKey, setPreviewReadyKey] = useState<string | null>(null);
   const [previewLoading, setPreviewLoading] = useState(false);
   const [approving, setApproving] = useState(false);
@@ -97,11 +102,13 @@ export function McpTargetPanel({
       const targetKey = targetHarnessId ? `${mcp.id}:${targetHarnessId}` : null;
       if (!bridge || !targetHarnessId) {
         setPreview(null);
+        setPreviewError(null);
         setPreviewReadyKey(null);
         setPreviewLoading(false);
         return null;
       }
       setPreviewLoading(true);
+      setPreviewError(null);
       try {
         const next = await bridge.invoke<McpPreviewResult>("ui.mcp.preview", {
           id: mcp.id,
@@ -109,24 +116,25 @@ export function McpTargetPanel({
         });
         if (seq !== previewSeqRef.current) return null;
         setPreview(next);
+        setPreviewError(null);
         setPreviewReadyKey(targetKey);
         return next;
       } catch (err) {
         if (seq !== previewSeqRef.current) return null;
         setPreview(null);
+        setPreviewError(err);
         setPreviewReadyKey(targetKey);
-        toast.push({ tone: "error", text: errorText(err) });
         return null;
       } finally {
         if (seq === previewSeqRef.current) setPreviewLoading(false);
       }
     },
-    [bridge, mcp.id, toast],
+    [bridge, mcp.id],
   );
 
   useEffect(() => {
     void loadPreview(harnessId);
-  }, [harnessId, mcp.digest, loadPreview]);
+  }, [detailRefreshTick, harnessId, harnessRefreshTick, mcp.digest, loadPreview]);
 
   const handleConfirmTarget = async () => {
     if (!bridge || !harnessId || !preview || approving) return;
@@ -271,7 +279,14 @@ export function McpTargetPanel({
                 size="small"
                 variant="primary"
                 data-action="confirm-mcp"
-                disabled={!preview || previewLoading || checking}
+                disabled={!preview || previewLoading || checking || missingSecretKeys.length > 0}
+                title={
+                  missingSecretKeys.length > 0
+                    ? t("hand.target.missingSecApproveHint", "请先在上方录入并保存缺失密钥（{keys}），再签认执行目标。", {
+                        keys: missingSecretKeys.join(", "),
+                      })
+                    : undefined
+                }
                 busy={approving}
                 onClick={() => void handleConfirmTarget()}
               >
@@ -282,7 +297,7 @@ export function McpTargetPanel({
               <Button
                 size="small"
                 data-action="check-mcp-inline"
-                disabled={previewLoading || approving}
+                disabled={!preview || previewLoading || approving}
                 busy={checking}
                 onClick={() => void handleCheck()}
               >
@@ -290,6 +305,31 @@ export function McpTargetPanel({
               </Button>
             </div>
           </div>
+
+          {missingSecretKeys.length > 0 && (
+            <Notice
+              tone="warn"
+              title={t("hand.target.missingSecTitle", "尚有未录入的密钥")}
+              text={t("hand.target.missingSecApproveHint", "请先在上方录入并保存缺失密钥（{keys}），再签认执行目标。", {
+                keys: missingSecretKeys.join(", "),
+              })}
+            />
+          )}
+
+          {!preview && previewError != null && !previewLoading && (
+            <Notice
+              tone="error"
+              title={t("hand.target.previewErrorTitle", "无法解析当前执行目标")}
+              text={errorText(previewError)}
+              actions={
+                onEditConnection ? (
+                  <Button size="small" variant="primary" onClick={onEditConnection}>
+                    {t("hand.target.editConnAction", "返回修改配置")}
+                  </Button>
+                ) : undefined
+              }
+            />
+          )}
 
           {preview && (
             <details

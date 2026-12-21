@@ -52,7 +52,7 @@ import {
   type SkillDetail,
 } from "../hand-types.js";
 import { t } from "../i18n.js";
-import { BuiltinMcpSection, filterBuiltinMcps } from "./BuiltinMcpSection.js";
+import { BuiltinMcpDetail, BuiltinMcpSection, filterBuiltinMcps } from "./BuiltinMcpSection.js";
 import { ResourceDetail, type InlineSavedMeta, type LoadedResourceDetail } from "./ResourceDetail.js";
 import {
   CombinationFormPane,
@@ -177,6 +177,7 @@ export function ResourceTabView({
   const [mobileView, setMobileView] = useState<"list" | "detail">("list");
   const [detail, setDetail] = useState<LoadedResourceDetail | null>(null);
   const [detailError, setDetailError] = useState<unknown>(null);
+  const [selectedBuiltinName, setSelectedBuiltinName] = useState<string | null>(null);
 
   const [createOpen, setCreateOpen] = useState(false);
   const [createExiting, setCreateExiting] = useState(false);
@@ -320,6 +321,7 @@ export function ResourceTabView({
       setCreateToken(nextToken);
       pendingFlipRef.current = null;
       setJustCreatedId(null);
+      setSelectedBuiltinName(null);
       setDraftPreview(defaultDraftPreview(kind));
       setCreateExiting(false);
       setCreateOpen(true);
@@ -345,13 +347,18 @@ export function ResourceTabView({
 
   useEffect(() => {
     if (selectedId && selectedId !== lastSelectedRef.current) {
+      setSelectedBuiltinName(null);
       setMobileView("detail");
       setDesktopMode((prev) => (prev === "list" ? "split" : prev));
-    } else if (!selectedId && !createOpen) {
+    } else if (!selectedId && !createOpen && !selectedBuiltinName) {
       setMobileView("list");
     }
     lastSelectedRef.current = selectedId;
-  }, [createOpen, selectedId]);
+  }, [createOpen, selectedBuiltinName, selectedId]);
+
+  useEffect(() => {
+    if (kind !== "mcp") setSelectedBuiltinName(null);
+  }, [kind]);
 
   const items = useMemo(
     () => normalizeCatalogItems(kind, skills, mcp, combinations),
@@ -365,6 +372,19 @@ export function ResourceTabView({
     () => (kind === "mcp" && builtinMcps?.length ? filterBuiltinMcps(builtinMcps, filter.query) : []),
     [builtinMcps, filter.query, kind, locale],
   );
+  const selectedBuiltin = useMemo(
+    () =>
+      kind === "mcp" && !createOpen && !selectedId && selectedBuiltinName
+        ? (visibleBuiltinMcps.find((item) => item.name === selectedBuiltinName) ?? null)
+        : null,
+    [createOpen, kind, selectedBuiltinName, selectedId, visibleBuiltinMcps],
+  );
+
+  useEffect(() => {
+    if (selectedBuiltinName && !visibleBuiltinMcps.some((item) => item.name === selectedBuiltinName)) {
+      setSelectedBuiltinName(null);
+    }
+  }, [selectedBuiltinName, visibleBuiltinMcps]);
 
   const isSelectedVisible =
     !selectedId ||
@@ -523,11 +543,25 @@ export function ResourceTabView({
       if (!bridge) return;
       const source = (kind === "skill" ? skills : kind === "mcp" ? mcp : []).find((it) => it.id === id)?.harnessSource;
       if (kind === "skill") {
-        onRequestConfirm({
-          title: source ? `${t("hand.action.unlink", "断开关联")} Skill「${name}」?` : `${t("hand.action.delete", "删除")} Skill「${name}」?`,
-          text: source
+        const affectedCombos = combinations.filter((c) =>
+          c.items.some((it) => it.collection === "tool-manager.skills" && it.id === id),
+        );
+        const parts = [
+          affectedCombos.length > 0
+            ? t("hand.confirm.affectedCombos", "受影响的工具组合（{count}）：{combos}", {
+                count: affectedCombos.length,
+                combos: affectedCombos.map((c) => c.name).join("、"),
+              })
+            : "",
+          source
             ? t("hand.detail.skillNativeText", "源文件原地保留在原 Harness 目录，支持跨引擎挂给其他 Harness、自定义身份与项目组。可自由维护下方我的标签；点击「断开关联」只移除软链，100% 不删原文件。")
-            : t("hand.form.skillEditSub", "修改后写入开放目录，正在运行的会话继续使用冻结副本。"),
+            : t("hand.confirm.deleteSkillText", "删除后将从本地 Skill 库永久移除该条目及文件，引用它的工具组合与使用方将失效，确定继续吗？"),
+        ].filter(Boolean);
+        onRequestConfirm({
+          title: source
+            ? t("hand.confirm.unlinkSkillTitle", "断开关联 Skill「{name}」？", { name })
+            : t("hand.confirm.deleteSkillTitle", "删除 Skill「{name}」？", { name }),
+          text: parts.join("\n"),
           confirmLabel: source ? t("hand.action.unlink", "断开关联") : t("hand.action.confirmDelete", "确认删除"),
           danger: true,
           onConfirm: () => executeDelete(id),
@@ -536,8 +570,8 @@ export function ResourceTabView({
       }
       if (kind === "combination") {
         onRequestConfirm({
-          title: `${t("hand.action.delete", "删除")}「${name}」?`,
-          text: t("hand.form.comboGuide", "至少勾选 1 项 Skill 或 MCP；组合仅引用工具 ID，不会复制或改动原工具文件。"),
+          title: t("hand.confirm.deleteComboTitle", "删除工具组合「{name}」？", { name }),
+          text: t("hand.confirm.deleteComboText", "删除后将移除该工具组合配置（不会删除其中引用的单个 Skill 或 MCP 原文件），已挂载此组合的身份或项目组将不再加载它，确定继续吗？"),
           confirmLabel: t("hand.action.confirmDelete", "确认删除"),
           danger: true,
           onConfirm: () => executeDelete(id),
@@ -552,25 +586,38 @@ export function ResourceTabView({
       } catch {
         usage = { complete: false, users: [] };
       }
-      const usageLead = [
-        usage.users.length ? `${usage.users.length} (${usage.users.map((u) => u.name).join(", ")})` : "",
+      const affectedCombos = combinations.filter((c) =>
+        c.items.some((it) => it.collection === "tool-manager.mcp" && it.id === id),
+      );
+      const parts = [
+        affectedCombos.length > 0
+          ? t("hand.confirm.affectedCombos", "受影响的工具组合（{count}）：{combos}", {
+              count: affectedCombos.length,
+              combos: affectedCombos.map((c) => c.name).join("、"),
+            })
+          : "",
+        usage.users.length > 0
+          ? t("hand.confirm.affectedConsumers", "当前在用方（{count}）：{users}", {
+              count: usage.users.length,
+              users: usage.users.map((u) => u.name).join("、"),
+            })
+          : "",
         !usage.complete ? t("hand.detail.incompleteConsumers", "未能完整读取本地使用方，引用列表可能不完整。") : "",
-      ]
-        .filter(Boolean)
-        .join(" · ");
-      const leadPrefix = usageLead ? `${usageLead} · ` : "";
-      const text = source
-        ? `${leadPrefix}${t("hand.detail.mcpNativeText", "配置由原 Harness 只读映射（敏感键已自动隔离进 Vault，原配置文件一字未改），可供其他引擎跨引擎选用。点击「断开关联」只移除受管映射与 Vault 副本，绝不改原文件。")}`
-        : `${leadPrefix}${t("hand.secrets.sub", "敏感值仅加密写入本机 Vault，绝不落开放 JSON。")}`;
+        source
+          ? t("hand.detail.mcpNativeText", "配置由原 Harness 只读映射（敏感键已自动隔离进 Vault，原配置文件一字未改），可供其他引擎跨引擎选用。点击「断开关联」只移除受管映射与 Vault 副本，绝不改原文件。")
+          : t("hand.confirm.deleteMcpText", "删除后将移除该 MCP 配置、已签认执行目标及本机 Vault 中关联密钥，确定继续吗？"),
+      ].filter(Boolean);
       onRequestConfirm({
-        title: source ? `${t("hand.action.unlink", "断开关联")} MCP「${name}」?` : `${t("hand.action.delete", "删除")} MCP「${name}」?`,
-        text,
+        title: source
+          ? t("hand.confirm.unlinkMcpTitle", "断开关联 MCP「{name}」？", { name })
+          : t("hand.confirm.deleteMcpTitle", "删除 MCP「{name}」？", { name }),
+        text: parts.join("\n"),
         confirmLabel: source ? t("hand.action.unlink", "断开关联") : t("hand.action.confirmDelete", "确认删除"),
         danger: true,
         onConfirm: () => executeDelete(id),
       });
     },
-    [bridge, executeDelete, kind, mcp, onRequestConfirm, skills],
+    [bridge, combinations, executeDelete, kind, mcp, onRequestConfirm, skills],
   );
 
   const handleCreateSaved = useCallback(
@@ -741,7 +788,9 @@ export function ResourceTabView({
     ? `${kind}:create:${createToken}`
     : effectiveSelectedId
       ? `${kind}:${effectiveSelectedId}`
-      : "empty";
+      : selectedBuiltin
+        ? `mcp:builtin:${selectedBuiltin.name}`
+        : "empty";
 
   const renderDetailPane = () => {
     if (createOpen) {
@@ -822,6 +871,7 @@ export function ResourceTabView({
           combinations={combinations}
           resourcesLoading={resourcesLoading}
           allTags={allTags}
+          detailRefreshTick={detailRefreshTick}
           harnessRefreshTick={harnessRefreshTick}
           mcpSecretsResetTick={mcpSecretsResetTick}
           onBack={tier === "mobile" ? () => setMobileView("list") : undefined}
@@ -837,6 +887,22 @@ export function ResourceTabView({
           onDeleteMcp={(id, name) => void requestDeleteWithDialog(id, name)}
           onDeleteCombo={(id, name) => void requestDeleteWithDialog(id, name)}
           onLaunchCombo={onLaunchCombo}
+        />
+      );
+    }
+
+    if (selectedBuiltin) {
+      return (
+        <BuiltinMcpDetail
+          item={selectedBuiltin}
+          onBack={
+            tier === "mobile"
+              ? () => {
+                  setSelectedBuiltinName(null);
+                  setMobileView("list");
+                }
+              : undefined
+          }
         />
       );
     }
@@ -905,7 +971,7 @@ export function ResourceTabView({
                   size="small"
                   variant="quiet"
                   iconOnly
-                  data-action="refresh"
+                  data-action={`refresh-${kind}`}
                   aria-label={t("hand.action.refreshList", "刷新{title}", { title: meta.title })}
                   title={t("hand.action.refreshList", "刷新{title}", { title: meta.title })}
                   onClick={() => void onReloadResources({ keepDetail: true })}
@@ -956,7 +1022,28 @@ export function ResourceTabView({
                   )}
                   {visibleBuiltinMcps.length > 0 && (
                     <>
-                      <BuiltinMcpSection items={visibleBuiltinMcps} />
+                      <BuiltinMcpSection
+                        items={visibleBuiltinMcps}
+                        selectedName={selectedBuiltin?.name ?? null}
+                        onSelect={(item) => {
+                          if (!createOpen && !selectedId && selectedBuiltinName === item.name) {
+                            setMobileView("detail");
+                            setDesktopMode((prev) => (prev === "list" ? "split" : prev));
+                            return;
+                          }
+                          guardUnsavedThen(() => {
+                            const openBuiltin = () => {
+                              setJustCreatedId(null);
+                              if (selectedId) onSelectId(null);
+                              setSelectedBuiltinName(item.name);
+                              setMobileView("detail");
+                              setDesktopMode((prev) => (prev === "list" ? "split" : prev));
+                            };
+                            if (createOpen) closeCreatePane(openBuiltin);
+                            else openBuiltin();
+                          });
+                        }}
+                      />
                       <div className="hand-custom-section-head">
                         <span className="hand-custom-section-title">
                           {t("hand.builtinMcp.customSectionTitle", "自定义 MCP")}
@@ -997,6 +1084,7 @@ export function ResourceTabView({
                       guardUnsavedThen(() => {
                         const openTarget = () => {
                           setJustCreatedId(null);
+                          setSelectedBuiltinName(null);
                           setMobileView("detail");
                           setDesktopMode((prev) => (prev === "list" ? "split" : prev));
                           if (selectedId !== item.id) onSelectId(item.id);

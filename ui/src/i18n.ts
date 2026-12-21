@@ -10,7 +10,7 @@ const HAND_MESSAGES: MessageBundle = {
   "hand.tab.harness": { "zh-CN": "本机引擎", en: "Local Engines" },
   "hand.tab.settings": { "zh-CN": "设置", en: "Settings" },
   "hand.action.launchCombo": { "zh-CN": "直接启动", en: "Quick Launch" },
-  "hand.nav.aria": { "zh-CN": "AI之手导航", en: "Hand of AI navigation" },
+  "hand.nav.aria": { "zh-CN": "工具导航", en: "Tools navigation" },
   "hand.market.source": { "zh-CN": "市场来源", en: "Market source" },
   "hand.market.installFromMarket": { "zh-CN": "从市场安装", en: "Install from Market" },
   "hand.market.backToSkill": { "zh-CN": "返回 Skill", en: "Back to Skills" },
@@ -29,14 +29,14 @@ const HAND_MESSAGES: MessageBundle = {
     "zh-CN": "「{id}」已删除，请手动刷新本地列表查看最新状态。",
     en: "\"{id}\" was removed. Refresh the list manually to view the latest state.",
   },
-  "hand.market.bridgeMissing": { "zh-CN": "无法连接 AI之手。", en: "Hand of AI is unavailable." },
+  "hand.market.bridgeMissing": { "zh-CN": "无法连接工具服务。", en: "Tools service is unavailable." },
   "hand.market.noLocalTargets": { "zh-CN": "采用回执中没有本机资源。", en: "The installation receipt contains no local resources." },
   "hand.market.unexpectedTarget": { "zh-CN": "采用回执未返回 Skill 或 MCP。", en: "Expected a Skill or MCP in the installation receipt." },
   "hand.market.targetMismatch": { "zh-CN": "本机资源与采用回执不符。", en: "The local resource does not match the installation receipt." },
   "hand.market.viewLocalBtn": { "zh-CN": "前往工具查看", en: "Open in Tools" },
   "hand.market.goChat": { "zh-CN": "去对话中使用", en: "Use in chat" },
-  "hand.market.cloudstone": { "zh-CN": "AI 市集", en: "Market of AI" },
-  "hand.market.official": { "zh-CN": "AI 市集", en: "Market of AI" },
+  "hand.market.cloudstone": { "zh-CN": "市场", en: "Market" },
+  "hand.market.official": { "zh-CN": "市场", en: "Market" },
 
   "hand.kind.skill": { "zh-CN": "Skill", en: "Skill" },
   "hand.kind.mcp": { "zh-CN": "MCP", en: "MCP" },
@@ -82,17 +82,17 @@ const HAND_MESSAGES: MessageBundle = {
   "hand.meta.skill.title": { "zh-CN": "Skill", en: "Skills" },
   "hand.meta.skill.create": { "zh-CN": "导入 Skill", en: "Import Skill" },
   "hand.meta.skill.search": { "zh-CN": "搜索 Skill 名称、标识或我的标签", en: "Search skills by name, ID, or tag" },
-  "hand.meta.skill.emptyTitle": { "zh-CN": "AI之手 · Skill 库", en: "Hand of AI · Skills" },
+  "hand.meta.skill.emptyTitle": { "zh-CN": "工具 · Skill 库", en: "Tools · Skills" },
   "hand.meta.skill.emptyText": { "zh-CN": "从左侧选择一项 Skill 查看正文与我的标签，或点击上方按钮从本地目录 / SKILL.md 导入。", en: "Select a Skill on the left to inspect its document and tags, or import from a folder / SKILL.md." },
   "hand.meta.mcp.title": { "zh-CN": "MCP", en: "MCP Servers" },
   "hand.meta.mcp.create": { "zh-CN": "登记 MCP", en: "Add MCP" },
   "hand.meta.mcp.search": { "zh-CN": "搜索 MCP 名称、协议或我的标签", en: "Search MCP servers by name, transport, or tag" },
-  "hand.meta.mcp.emptyTitle": { "zh-CN": "AI之手 · MCP 服务", en: "Hand of AI · MCP Servers" },
+  "hand.meta.mcp.emptyTitle": { "zh-CN": "工具 · MCP 服务", en: "Tools · MCP Servers" },
   "hand.meta.mcp.emptyText": { "zh-CN": "从左侧选择一项 MCP 就地录入/查看加密密钥、签认执行目标与测试连通，或登记新的 MCP 服务。", en: "Select an MCP server to manage Vault secrets, sign off execution targets, and test connectivity." },
   "hand.meta.combo.title": { "zh-CN": "工具组合", en: "Combinations" },
   "hand.meta.combo.create": { "zh-CN": "新建组合", en: "New Combination" },
   "hand.meta.combo.search": { "zh-CN": "搜索组合名称、说明或我的标签", en: "Search combinations by name, description, or tag" },
-  "hand.meta.combo.emptyTitle": { "zh-CN": "AI之手 · 工具组合", en: "Hand of AI · Combinations" },
+  "hand.meta.combo.emptyTitle": { "zh-CN": "工具 · 工具组合", en: "Tools · Combinations" },
   "hand.meta.combo.emptyText": { "zh-CN": "将常用的 Skill 与 MCP 打包成工具组合，供身份与项目组一键挂载。", en: "Bundle Skills and MCP servers into reusable combinations for identities and project groups." },
 
   "hand.sort.name": { "zh-CN": "名称 A–Z", en: "Name A–Z" },
@@ -413,7 +413,7 @@ const HAND_MESSAGES: MessageBundle = {
   "hand.market.header": { "zh-CN": "市场", en: "Market" },
   "hand.market.offlineNotice": {
     "zh-CN": "所有官方与社区 Skill 及 MCP 统一在「市场」浏览安装。",
-    en: "Browse and install all official and community Skills and MCPs in Market of AI.",
+    en: "Browse and install all official and community Skills and MCPs in Market.",
   },
   "hand.market.refresh": { "zh-CN": "刷新预设", en: "Refresh Presets" },
   "hand.market.all": { "zh-CN": "全部", en: "All" },
@@ -421,9 +421,9 @@ const HAND_MESSAGES: MessageBundle = {
   "hand.market.searchPh": { "zh-CN": "搜索内置 Skill、MCP、工具组合或分类…", en: "Search built-in Skills, MCP servers, combinations, or categories…" },
   "hand.market.catAria": { "zh-CN": "预设分类", en: "Preset categories" },
   "hand.market.catAll": { "zh-CN": "全部预设分类", en: "All Categories" },
-  "hand.market.loading": { "zh-CN": "正在读取市场目录…", en: "Loading Market of AI catalog…" },
+  "hand.market.loading": { "zh-CN": "正在读取市场目录…", en: "Loading Market catalog…" },
   "hand.market.emptyTitle": { "zh-CN": "没有匹配的资源", en: "No matching resources" },
-  "hand.market.emptyText": { "zh-CN": "试试调整类型、分类或搜索关键词，浏览更多市场公开资源。", en: "Try adjusting kind, category, or search keywords to browse more Market of AI items." },
+  "hand.market.emptyText": { "zh-CN": "试试调整类型、分类或搜索关键词，浏览更多市场公开资源。", en: "Try adjusting kind, category, or search keywords to browse more Market items." },
   "hand.market.forkUpdate": { "zh-CN": "本地副本有更新", en: "Update available" },
   "hand.market.forkCount": { "zh-CN": "已有 {count} 份本地副本", en: "{count} local forks" },
   "hand.market.viewLocal": { "zh-CN": "查看本地副本", en: "View Local Fork" },
@@ -465,7 +465,7 @@ const HAND_MESSAGES: MessageBundle = {
   "hand.toast.updatedText": { "zh-CN": "「{title}」修改已保存。", en: "Changes saved for \"{title}\"." },
   "hand.publish.overlayUnavailable": {
     "zh-CN": "官方市场插件未启用，无法打开发布窗口。",
-    en: "Market of AI plugin is unavailable; cannot open publish.",
+    en: "Official Market plugin is unavailable; cannot open publish.",
   },
 
   "hand.confirm.discardCreateTitle": { "zh-CN": "放弃{label}草稿？", en: "Discard {label} draft?" },
@@ -491,7 +491,7 @@ const HAND_MESSAGES: MessageBundle = {
   "hand.consumer.identity": { "zh-CN": "身份", en: "Identity" },
   "hand.consumer.member": { "zh-CN": "项目组席位", en: "Group Seat" },
 
-  "hand.guide.title": { "zh-CN": "AI之手 · 速查指引", en: "Hand of AI · Quick Guide" },
+  "hand.guide.title": { "zh-CN": "工具 · 速查指引", en: "Tools · Quick Guide" },
   "hand.guide.sub": {
     "zh-CN": "Skill 是教 AI 做事的说明书，MCP 让 AI 能连上外部工具和数据。在这里管理它们，让多个 AI 工具共用。",
     en: "A Skill is a how-to guide for AI; MCP lets AI connect to outside tools and data. Manage both here and share them across your AI tools.",
@@ -634,6 +634,83 @@ const HAND_MESSAGES: MessageBundle = {
   "hand.secrets.stageVault": { "zh-CN": "暂存密钥", en: "Stage Secret" },
   "hand.combo.expandItem": { "zh-CN": "展开 {name}", en: "Expand {name}" },
   "hand.combo.collapseItem": { "zh-CN": "收起 {name}", en: "Collapse {name}" },
+
+  // Wave 1 polish: #41 Built-in MCP detail pane, #49 command split & preview error, #50 delete copy, #54 URL validation, #90 inspect sync, #94 target refresh
+  "hand.builtinMcp.detailOverview": { "zh-CN": "内置服务概览", en: "Built-in Server Overview" },
+  "hand.builtinMcp.detailTools": { "zh-CN": "声明的工具清单", en: "Declared Tools" },
+  "hand.builtinMcp.propServerName": { "zh-CN": "服务名称", en: "Server Name" },
+  "hand.builtinMcp.propScopeRole": { "zh-CN": "注入范围", en: "Injection Scope" },
+  "hand.builtinMcp.propProvider": { "zh-CN": "提供方插件", en: "Provider Plugin" },
+  "hand.builtinMcp.propVersion": { "zh-CN": "插件版本", en: "Plugin Version" },
+  "hand.builtinMcp.propToolCount": { "zh-CN": "声明工具数", en: "Declared Tools" },
+  "hand.form.commandWhitespaceHint": {
+    "zh-CN": "可执行命令包含空格，请仅填程序名（如 npx、uvx），参数请放入下方「启动参数」栏。",
+    en: "Command contains spaces. Enter only the executable (e.g. npx, uvx) here and put flags in the Arguments field below.",
+  },
+  "hand.form.splitCommandArgs": { "zh-CN": "一键拆分参数到启动参数栏", en: "Split into Arguments" },
+  "hand.form.commandSplitManualHint": {
+    "zh-CN": "命令行含引号或反斜杠，无法自动拆分，请将程序名与各启动参数手动分行填入下方「启动参数」栏。",
+    en: "Command contains quotes or backslashes and cannot be auto-split. Enter the executable here and put each argument on its own line below.",
+  },
+  "hand.form.inspectManualMismatch": {
+    "zh-CN": "检测到新目录「{name}」（{targetId}），已保留你手动修改的名称或标识。",
+    en: "Detected \"{name}\" ({targetId}); your manually edited name or ID was kept.",
+  },
+  "hand.val.urlWhitespace": { "zh-CN": "服务地址不能包含空格或换行。", en: "Endpoint URL must not contain spaces or line breaks." },
+  "hand.val.urlProtocol": { "zh-CN": "服务地址必须以 http:// 或 https:// 开头。", en: "Endpoint URL must start with http:// or https://." },
+  "hand.val.urlEmbeddedCreds": {
+    "zh-CN": "请勿在 URL 中嵌入用户名或密码，请改用下方「请求头凭据」通过本机 Vault 安全注入。",
+    en: "Do not embed credentials in the URL. Declare a header key below and store the secret in Vault instead.",
+  },
+  "hand.val.urlInvalid": {
+    "zh-CN": "请输入合法的服务地址 URL（例如 https://example.com/mcp）。",
+    en: "Enter a valid endpoint URL (for example https://example.com/mcp).",
+  },
+  "hand.target.previewErrorTitle": { "zh-CN": "无法解析当前执行目标", en: "Cannot Resolve Execution Target" },
+  "hand.target.editConnAction": { "zh-CN": "返回修改配置", en: "Edit Connection" },
+  "hand.target.missingSecApproveHint": {
+    "zh-CN": "请先在上方录入并保存缺失密钥（{keys}），再签认执行目标。",
+    en: "Enter and save missing secrets ({keys}) above before approving this target.",
+  },
+  "hand.confirm.deleteSkillTitle": { "zh-CN": "删除 Skill「{name}」？", en: "Delete Skill \"{name}\"?" },
+  "hand.confirm.unlinkSkillTitle": { "zh-CN": "断开关联 Skill「{name}」？", en: "Unlink Skill \"{name}\"?" },
+  "hand.confirm.deleteSkillText": {
+    "zh-CN": "删除后将从本地 Skill 库永久移除该条目及文件，引用它的工具组合与使用方将失效，确定继续吗？",
+    en: "This permanently removes the Skill and its local files. Combinations and consumers referencing it will no longer find it. Continue?",
+  },
+  "hand.confirm.deleteComboTitle": { "zh-CN": "删除工具组合「{name}」？", en: "Delete Combination \"{name}\"?" },
+  "hand.confirm.deleteComboText": {
+    "zh-CN": "删除后将移除该工具组合配置（不会删除其中引用的单个 Skill 或 MCP 原文件），已挂载此组合的身份或项目组将不再加载它，确定继续吗？",
+    en: "This removes the combination definition without deleting individual Skills or MCP servers. Identities or groups mounting it will stop loading it. Continue?",
+  },
+  "hand.confirm.deleteMcpTitle": { "zh-CN": "删除 MCP「{name}」？", en: "Delete MCP \"{name}\"?" },
+  "hand.confirm.unlinkMcpTitle": { "zh-CN": "断开关联 MCP「{name}」？", en: "Unlink MCP \"{name}\"?" },
+  "hand.confirm.deleteMcpText": {
+    "zh-CN": "删除后将移除该 MCP 配置、已签认执行目标及本机 Vault 中关联密钥，确定继续吗？",
+    en: "This removes the MCP configuration, target approvals, and associated Vault secrets. Continue?",
+  },
+  "hand.confirm.affectedCombos": {
+    "zh-CN": "受影响的工具组合（{count}）：{combos}",
+    en: "Affected combinations ({count}): {combos}",
+  },
+  "hand.confirm.affectedConsumers": {
+    "zh-CN": "当前在用方（{count}）：{users}",
+    en: "Active consumers ({count}): {users}",
+  },
+  "hand.filter.originHarness": { "zh-CN": "引擎关联", en: "Engine Linked" },
+  "hand.secrets.emptyInline": {
+    "zh-CN": "未声明环境变量或请求头凭据；可在「连接配置」页签中添加键名。",
+    en: "No environment or header credentials declared. Add key names in the Connection tab.",
+  },
+  "hand.form.argsLabel": { "zh-CN": "启动参数（每行一项）", en: "Arguments (one per line)" },
+  "hand.form.envKeysLabel": {
+    "zh-CN": "环境变量凭据键名（每行一个，值在「凭据与检测」存入 Vault）",
+    en: "Env Credential Keys (one per line; store values in Vault under Secrets & Health)",
+  },
+  "hand.form.headerKeysLabel": {
+    "zh-CN": "请求头凭据键名（每行一个，值在「凭据与检测」存入 Vault）",
+    en: "Header Credential Keys (one per line; store values in Vault under Secrets & Health)",
+  },
 };
 
 i18n.register(HAND_MESSAGES);

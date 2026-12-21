@@ -41,12 +41,14 @@ export interface McpSecretsPanelProps {
   clearSecretKeys?: readonly string[];
   onSetSecretDraft?: (key: string, value: string | null) => void;
   onToggleClearSecret?: (key: string, clear: boolean) => void;
+  detailRefreshTick?: number;
   harnessRefreshTick: number;
   secretsResetTick?: number;
   pendingCheck?: boolean;
   onConsumePendingCheck?: () => void;
   onRefreshMcp: (mcpId: string) => Promise<void>;
   onJumpHarnessTab?: () => void;
+  onEditConnection?: () => void;
 }
 
 export function McpSecretsPanel({
@@ -59,12 +61,14 @@ export function McpSecretsPanel({
   clearSecretKeys = [],
   onSetSecretDraft,
   onToggleClearSecret,
+  detailRefreshTick = 0,
   harnessRefreshTick,
   secretsResetTick = 0,
   pendingCheck = false,
   onConsumePendingCheck,
   onRefreshMcp,
   onJumpHarnessTab,
+  onEditConnection,
 }: McpSecretsPanelProps) {
   useUiLocale();
   const bridge = useUiBridge();
@@ -471,10 +475,12 @@ export function McpSecretsPanel({
       <McpTargetPanel
         mcp={mcp}
         missingSecretKeys={missingSecretKeys}
+        detailRefreshTick={detailRefreshTick}
         harnessRefreshTick={harnessRefreshTick}
         pendingCheck={pendingCheck}
         onConsumePendingCheck={onConsumePendingCheck}
         onJumpHarnessTab={onJumpHarnessTab}
+        onEditConnection={onEditConnection}
       />
     </>
   );

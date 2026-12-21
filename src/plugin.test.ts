@@ -4,7 +4,7 @@ import { realpathSync } from "node:fs";
 import { lstat, mkdir, mkdtemp, readdir, readFile, rm, symlink, unlink, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
-import { failedPrecondition, MARKET_CAPABILITY, unavailable, type BuiltinMcpListResult, type InlineToolCombinationDetail,
+import { DETAIL_CODES, failedPrecondition, MARKET_CAPABILITY, unavailable, type BuiltinMcpListResult, type InlineToolCombinationDetail,
   type InlineToolMcpDetail, type InlineToolSkillDetail, type UserTagKind, type UserTagsStoreFile } from "@hikoo-core/ai-law-contracts";
 import { harnessNativeLinksPath, removeResource, resolveResourceUserTags, userTagKey, writeGroup, writeResource, writeWorkspaceFile, type Selection } from "@hikoo-core/ai-scroll-spec";
 import { usesTool } from "./consumers.js";
@@ -300,6 +300,48 @@ test("MCP management is own-UI only and an unconfigured secret returns null", as
     await assert.rejects(async () => methods["ui.mcp." + suffix](input, caller), { code: "FORBIDDEN" });
   assert.deepEqual(calls, []);
   assert.deepEqual(await ui("mcp.secrets.read", input), { mcpId: input.id, key: input.key, configured: false, value: null });
+});
+test("MCP preview adds command detail codes and preserves unrelated Core errors", async t => {
+  const executableError = failedPrecondition("MCP executable not found.");
+  const enoent = Object.assign(new Error("spawn fixture ENOENT"), { code: "ENOENT" });
+  const alreadyMapped = failedPrecondition("MCP executable not found.", { code: "FIXTURE_DETAIL" });
+  const harnessId = "test-harness", preview = { digest: "preview-digest" };
+  let failure: Error | undefined = executableError;
+  const { home, ui } = await setup(t, ({ method, params }) => {
+    assert.equal(method, "mcp.preview");
+    assert.equal(params.harnessId, harnessId);
+    if (failure) throw failure;
+    return preview;
+  });
+  const request = (id: string) => ui("mcp.preview", { id, harnessId });
+  const command = "npx\t--yes fixture";
+  await writeResource(home, "mcp", "command-line", { type: "stdio", command });
+  await writeResource(home, "mcp", "command-name", { type: "stdio", command: "fixture", cwd: home });
+  await writeResource(home, "mcp", "missing-cwd", { type: "stdio", command: "fixture", cwd: join(home, "absent") });
+  await writeResource(home, "mcp", "remote", { type: "http", url: "https://example.invalid/mcp" });
+  await assert.rejects(request("command-line"), {
+    code: "FAILED_PRECONDITION", message: executableError.message,
+    details: { code: DETAIL_CODES.MCP_PREVIEW_INVALID_COMMAND, command },
+  });
+  failure = enoent;
+  await assert.rejects(request("command-name"), {
+    code: "FAILED_PRECONDITION", message: enoent.message,
+    details: { code: DETAIL_CODES.MCP_COMMAND_NOT_FOUND, command: "fixture" },
+  });
+  for (const id of ["missing-cwd", "remote", "missing-config"]) {
+    await assert.rejects(request(id), error => error === enoent);
+  }
+  for (const error of [
+    alreadyMapped,
+    failedPrecondition("MCP cwd does not exist (ENOENT)."),
+    new Error("ENOENT: no such file or directory, chdir '/absent'"),
+    unavailable("Preview unavailable."),
+  ]) {
+    failure = error;
+    await assert.rejects(request("command-line"), received => received === error);
+  }
+  failure = undefined;
+  assert.deepEqual(await request("command-name"), preview);
 });
 test("built-in MCP display reads host metadata, restricts callers and tolerates older Core", async (t) => {
   const result: BuiltinMcpListResult = { items: [{

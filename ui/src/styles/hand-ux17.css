@@ -523,19 +523,24 @@
   border-radius: var(--sp-radius-m);
   background: var(--sp-paper-raised);
   overflow: hidden;
-  transition: border-color var(--sp-dur-micro, 130ms) var(--sp-ease-out-fast, ease-out);
+  transition:
+    border-color var(--sp-dur-micro, 130ms) var(--sp-ease-out-fast, ease-out),
+    background-color var(--sp-dur-micro, 130ms) var(--sp-ease-out-fast, ease-out);
 }
 
-.hand-builtin-card[data-open="true"] {
-  border-color: var(--sp-line-hover);
+.hand-builtin-card[data-open="true"],
+.hand-builtin-card.is-selected {
+  border-color: var(--sp-seal);
+  background: var(--sp-selected-bg, var(--sp-pane-tint));
 }
 
 .hand-builtin-trigger {
   appearance: none;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
+  gap: 6px 10px;
   width: 100%;
   min-width: 0;
   padding: 9px 11px;
@@ -562,7 +567,7 @@
 
 .hand-builtin-row-main {
   display: grid;
-  flex: 1 1 auto;
+  flex: 1 1 12rem;
   min-width: 0;
   gap: 3px;
 }
@@ -604,7 +609,7 @@
   min-width: 0;
   color: var(--sp-ink-2);
   font-size: var(--sp-text-data-tiny);
-  line-height: 1.4;
+  line-height: 1.45;
 }
 
 .hand-builtin-title {
@@ -615,7 +620,9 @@
   color: var(--sp-ink-3);
   font-family: var(--sp-font-mono);
   font-variant-numeric: tabular-nums;
+  white-space: normal;
   overflow-wrap: anywhere;
+  word-break: break-word;
 }
 
 .hand-builtin-row-end {
@@ -623,6 +630,32 @@
   flex: none;
   align-items: center;
   gap: 6px;
+  margin-inline-start: auto;
+}
+
+.hand-builtin-chevron {
+  color: var(--sp-ink-3);
+  font-size: 1rem;
+  line-height: 1;
+}
+
+.hand-builtin-tool-list--detail {
+  gap: 8px;
+}
+
+.hand-cmd-split-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 6px;
+  padding: 8px 10px;
+  border: 1px solid var(--sp-tone-waiting-border, var(--sp-line-gold));
+  border-radius: var(--sp-radius-s);
+  background: var(--sp-tone-waiting-soft);
+  color: var(--sp-ink);
+  font-size: var(--sp-text-data-small);
 }
 
 .hand-builtin-tool-count {

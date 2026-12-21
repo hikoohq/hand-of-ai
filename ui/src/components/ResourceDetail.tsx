@@ -25,6 +25,7 @@ import {
   useUiLocale,
   validateHikooIdInput,
   type PageSaveBarDirtySection,
+  type PageSaveValidationIssue,
 } from "@hikoo-core/ai-weaver-ui/react";
 import {
   badgeClassForKind,
@@ -33,6 +34,7 @@ import {
   errorText,
   fieldOf,
   marketSourceLabel,
+  mcpUrlErrorMessage,
   readItemMarketCategories,
   readItemUserTags,
   type CatalogItem,
@@ -43,6 +45,7 @@ import {
   type ResourceSelection,
   type SkillDetail,
 } from "../hand-types.js";
+import { hasCommandWhitespace, splitStdioCommandLine } from "../hand-validation.js";
 import { t } from "../i18n.js";
 import { ComboItemPreviewCard, type ComboPreviewEntry } from "./ComboItemPreview.js";
 import { McpCwdField } from "./McpCwdField.js";
@@ -291,6 +294,7 @@ export interface ResourceDetailProps {
   combinations: CombinationRecord[];
   resourcesLoading?: boolean;
   allTags: string[];
+  detailRefreshTick?: number;
   harnessRefreshTick: number;
   mcpSecretsResetTick?: number;
   onBack?: () => void;
@@ -806,7 +810,7 @@ function sameMcpSecrets(a: McpPageDraft, b: McpPageDraft): boolean {
 function McpDetailView(props: ResourceDetailProps & { data: McpDetail; usage: ConsumerUsage }) {
   const {
     data, usage, active, justCreated, mcp, combinations, allTags,
-    harnessRefreshTick, mcpSecretsResetTick,
+    detailRefreshTick = 0, harnessRefreshTick, mcpSecretsResetTick,
     onBack, onDirtyChange, onSaved, onJump, onJumpHarnessTab, onRefreshCurrentMcp,
     onOpenPublish, onDeleteMcp,
   } = props;
@@ -1034,13 +1038,15 @@ function McpDetailView(props: ResourceDetailProps & { data: McpDetail; usage: Co
       window.requestAnimationFrame(() => focusFormField(`${idPrefix}-cmd`));
       return;
     }
-    if (snap.transport !== "stdio" && !snap.url.trim()) {
-      const msg = t("hand.val.urlRequired", "请输入服务地址 URL。");
-      setSaveError(msg);
-      toast.push({ tone: "error", text: msg });
-      setSubTab("conn");
-      window.requestAnimationFrame(() => focusFormField(`${idPrefix}-url`));
-      return;
+    if (snap.transport !== "stdio") {
+      const urlErr = mcpUrlErrorMessage(snap.url);
+      if (urlErr) {
+        setSaveError(urlErr);
+        toast.push({ tone: "error", text: urlErr });
+        setSubTab("conn");
+        window.requestAnimationFrame(() => focusFormField(`${idPrefix}-url`));
+        return;
+      }
     }
 
     let declaredKeys: string[];
@@ -1155,6 +1161,40 @@ function McpDetailView(props: ResourceDetailProps & { data: McpDetail; usage: Co
       setSaving(false);
     }
   };
+
+  const mcpEditUrlError = !readOnly && pageDraft.draft.transport !== "stdio"
+    ? mcpUrlErrorMessage(pageDraft.draft.url)
+    : undefined;
+  const mcpEditCmdHasWhitespace =
+    !readOnly && pageDraft.draft.transport === "stdio" && hasCommandWhitespace(pageDraft.draft.command);
+
+  const mcpValidationIssues = useMemo<PageSaveValidationIssue[]>(() => {
+    void locale;
+    if (readOnly) return [];
+    const list: PageSaveValidationIssue[] = [];
+    if (!pageDraft.draft.name.trim()) {
+      list.push({
+        fieldId: `${idPrefix}-name`,
+        label: t("hand.form.name", "名称"),
+        message: t("hand.val.nameRequired", "请输入名称。"),
+      });
+    }
+    if (pageDraft.draft.transport === "stdio" && !pageDraft.draft.command.trim()) {
+      list.push({
+        fieldId: `${idPrefix}-cmd`,
+        label: t("hand.detail.propCommand", "执行入口"),
+        message: t("hand.val.commandRequired", "请输入可执行命令。"),
+      });
+    }
+    if (mcpEditUrlError) {
+      list.push({
+        fieldId: `${idPrefix}-url`,
+        label: t("hand.detail.propUrl", "服务地址"),
+        message: mcpEditUrlError,
+      });
+    }
+    return list;
+  }, [idPrefix, locale, mcpEditUrlError, pageDraft.draft.command, pageDraft.draft.name, pageDraft.draft.transport, readOnly]);
 
   const panelClass = `spc-panel hand-detail-cards${justCreated ? " spc-unlock-enter" : ""}`;
 
@@ -1318,6 +1358,38 @@ function McpDetailView(props: ResourceDetailProps & { data: McpDetail; usage: Co
                           placeholder="npx"
                           onChange={(e) => pageDraft.patchDraft({ command: e.target.value })}
                         />
+                        {mcpEditCmdHasWhitespace && (() => {
+                          const split = splitStdioCommandLine(
+                            pageDraft.draft.command,
+                            pageDraft.draft.argsText,
+                          );
+                          return (
+                            <div className="hand-cmd-split-bar" role="status">
+                              <span>
+                                {split
+                                  ? t(
+                                      "hand.form.commandWhitespaceHint",
+                                      "可执行命令包含空格，请仅填程序名（如 npx、uvx），参数请放入下方「启动参数」栏。",
+                                    )
+                                  : t(
+                                      "hand.form.commandSplitManualHint",
+                                      "命令行含引号或反斜杠，无法自动拆分，请将程序名与各启动参数手动分行填入下方「启动参数」栏。",
+                                    )}
+                              </span>
+                              {split && (
+                                <Button
+                                  size="small"
+                                  variant="primary"
+                                  onClick={() => {
+                                    pageDraft.patchDraft({ command: split.command, argsText: split.argsText });
+                                  }}
+                                >
+                                  {t("hand.form.splitCommandArgs", "一键拆分参数到启动参数栏")}
+                                </Button>
+                              )}
+                            </div>
+                          );
+                        })()}
                       </Field>
                       <McpCwdField
                         id={`${idPrefix}-cwd`}
@@ -1350,15 +1422,16 @@ function McpDetailView(props: ResourceDetailProps & { data: McpDetail; usage: Co
                     <Field
                       label={t("hand.detail.propUrl", "服务地址")}
                       htmlFor={`${idPrefix}-url`}
+                      fieldId={`${idPrefix}-url`}
                       required
-                      error={!pageDraft.draft.url.trim() ? t("hand.val.urlRequired", "请输入服务地址 URL。") : undefined}
+                      error={mcpEditUrlError}
                       reserveMessageSlot
                     >
                       <input
                         id={`${idPrefix}-url`}
                         className="sp-input sp-input--mono"
                         value={pageDraft.draft.url}
-                        aria-invalid={!pageDraft.draft.url.trim() || undefined}
+                        aria-invalid={Boolean(mcpEditUrlError) || undefined}
                         placeholder="https://example.com/mcp"
                         onChange={(e) => pageDraft.patchDraft({ url: e.target.value })}
                       />
@@ -1391,10 +1464,12 @@ function McpDetailView(props: ResourceDetailProps & { data: McpDetail; usage: Co
             clearSecretKeys={pageDraft.draft.clearSecretKeys}
             onSetSecretDraft={handleSetSecretDraft}
             onToggleClearSecret={handleToggleClearSecret}
+            detailRefreshTick={detailRefreshTick}
             harnessRefreshTick={harnessRefreshTick}
             secretsResetTick={mcpSecretsResetTick}
             onRefreshMcp={onRefreshCurrentMcp}
             onJumpHarnessTab={onJumpHarnessTab}
+            onEditConnection={readOnly ? undefined : () => setSubTab("conn")}
           />
         </ConfigSubTabPanel>
 
@@ -1445,6 +1520,7 @@ function McpDetailView(props: ResourceDetailProps & { data: McpDetail; usage: Co
         saving={saving}
         canSave={!saving}
         dirtySections={dirtySections}
+        validationIssues={mcpValidationIssues}
         errorText={saveError}
         changeToken={pageDraft.changeToken}
         onSave={handleSaveMcp}

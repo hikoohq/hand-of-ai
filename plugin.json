@@ -2,7 +2,7 @@
   "manifestVersion": 1,
   "protocolMajor": 1,
   "id": "hikoo.hand-of-ai",
-  "name": "AI之手 · Hand of AI",
+  "name": "工具 · Tools",
   "version": "0.1.3",
   "description": "Manage open Skills, MCP servers and combinations.",
   "kind": "composite",
@@ -40,7 +40,7 @@
   },
   "ui": {
     "entry": "ui/index.html",
-    "title": "AI之手 · Hand of AI",
+    "title": "工具 · Tools",
     "modes": [
       "embedded",
       "standalone"

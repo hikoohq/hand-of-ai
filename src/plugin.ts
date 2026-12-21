@@ -1,4 +1,5 @@
-import { invalidArgument, isVortexError, MARKET_CAPABILITY, registerErrorRefs, type BuiltinMcpListResult, type PluginModule,
+import { stat } from "node:fs/promises";
+import { DETAIL_CODES, failedPrecondition, invalidArgument, isVortexError, MARKET_CAPABILITY, registerErrorRefs, type BuiltinMcpListResult, type PluginModule,
   type RpcCallContext, type RpcHandler } from "@hikoo-core/ai-law-contracts";
 import { resolveHikooHome } from "@hikoo-core/ai-scroll-spec";
 import { nonEmptyStringSchema, hikooIdSchema, z } from "@hikoo-core/ai-tide-core";
@@ -290,7 +291,26 @@ export function createHandOfAiPlugin(): PluginModule {
         "ui.mcp.preview": rpcMethod({
           access: "ownUi",
           input: mcpHarnessSchema,
-          handler: (p) => callCore("mcp.preview", { mcpId: p.id, harnessId: p.harnessId }),
+          handler: async (p) => {
+            try {
+              return await callCore("mcp.preview", { mcpId: p.id, harnessId: p.harnessId });
+            } catch (error) {
+              const failure = error as (NodeJS.ErrnoException & { details?: { code?: unknown; sysCode?: unknown } }) | undefined;
+              if (typeof failure?.message !== "string" || failure.details?.code !== undefined) throw error;
+              const { message, syscall, code, details } = failure;
+              const enoent = code === "ENOENT" || details?.sysCode === "ENOENT" || /\bENOENT\b/i.test(message);
+              if (!enoent && !/^MCP executable not found\.?$/i.test(message)) throw error;
+              if (syscall === "chdir" || /(?:^|[:,]\s*)(?:MCP )?(?:chdir|cwd|working directory)\b/i.test(message)) throw error;
+              const config = (await lib.readMcp(p.id).catch(() => undefined))?.config;
+              if (config?.type !== "stdio") throw error;
+              // A failed spawn reports ENOENT for a missing cwd as well as for a missing executable.
+              if (enoent && config.cwd && !(await stat(config.cwd).catch(() => undefined))?.isDirectory()) throw error;
+              throw failedPrecondition(message, {
+                code: /\s/.test(config.command.trim()) ? DETAIL_CODES.MCP_PREVIEW_INVALID_COMMAND : DETAIL_CODES.MCP_COMMAND_NOT_FOUND,
+                command: config.command,
+              });
+            }
+          },
         }),
         "ui.mcp.confirm": rpcMethod({
           access: "ownUi",

@@ -319,6 +319,14 @@ function HandAppInner() {
     setHarnessRefreshTick((n) => n + 1);
   });
 
+  useUiEvent<{ visible?: boolean }>("shell.visibility", (payload) => {
+    if (payload?.visible === false) return;
+    if (tabRef.current === "skill" || tabRef.current === "mcp" || tabRef.current === "combinations") {
+      void loadResources();
+    }
+    setHarnessRefreshTick((n) => n + 1);
+  });
+
   const handleTabChange = useCallback(
     (nextId: string) => {
       const next = nextId as HandTabId;
@@ -497,7 +505,7 @@ function HandAppInner() {
         active={marketOpenKind === kind}
         surface={surface}
         onInstalled={async (result) => {
-          if (!bridge) throw new Error(t("hand.market.bridgeMissing", "无法连接 AI之手。"));
+          if (!bridge) throw new Error(t("hand.market.bridgeMissing", "无法连接工具服务。"));
           const targets = result.target.targets.filter((target) => target.kind === kind);
           if (!targets.length) throw new Error(t("hand.market.noLocalTargets", "采用回执中没有本机资源。"));
           const collection = kind === "skill" ? "tool-manager.skills" : "tool-manager.mcp";
@@ -519,7 +527,7 @@ function HandAppInner() {
           if (target.kind === kind) handleJumpResource({ kind, id: target.id });
         }}
         onUninstallLocal={async (target) => {
-          if (!bridge) throw new Error(t("hand.market.bridgeMissing", "无法连接 AI之手。"));
+          if (!bridge) throw new Error(t("hand.market.bridgeMissing", "无法连接工具服务。"));
           if (target.kind !== kind) throw new Error(t("hand.market.unexpectedTarget", "采用回执未返回 Skill 或 MCP。"));
           await bridge.invoke("market.uninstall", { type: kind, localId: target.id });
           setSelectedByKind((prev) => (prev[kind] === target.id ? { ...prev, [kind]: null } : prev));
@@ -746,7 +754,7 @@ function HandAppInner() {
   const guideBand = guide.open ? (
     <ProgressiveGuidePanel
       storageKey="hikoo.guide.hand"
-      title={t("hand.guide.title", "AI之手 · 速查指引")}
+      title={t("hand.guide.title", "工具 · 速查指引")}
       subtitle={t(
         "hand.guide.sub",
         "Skill 是教 AI 做事的说明书，MCP 让 AI 能连上外部工具和数据。在这里管理它们，让多个 AI 工具共用。",
@@ -787,7 +795,7 @@ function HandAppInner() {
         ) : (
           <PaperTabs
             className="hand-tabgroup"
-            ariaLabel={t("hand.nav.aria", "AI之手导航")}
+            ariaLabel={t("hand.nav.aria", "工具导航")}
             tabs={tabsWithGuide}
             activeId={tab}
             onChange={handleTabChange}

@@ -448,9 +448,11 @@ export class OpenLibrary {
       ? putSkillEdits(this.home, prior, metadata, source.files, prepareStage)
       : putSkill(this.home, id, source, metadata, replace, prepareStage);
   }
+  async readMcp(id: unknown): Promise<Mcp> {
+    return (await readResource(this.home, "mcp", checkId(id))) as Mcp;
+  }
   async getMcp(p: Document) {
-    const m = (await readResource(this.home, "mcp", checkId(p.id))) as Mcp,
-      c = m.config;
+    const m = await this.readMcp(p.id), c = m.config;
     const [userTags, links, adopted] = await Promise.all([this.userTags.get(m), readHarnessNativeLinks(this.home), readMarketAdoptedIds(this.home)]);
     const record = mcpBindings(c);
     const keys = secretKeys(record);

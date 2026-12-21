@@ -81,7 +81,7 @@ export function getTabMeta(kind: ResourceKind): {
       title: t("hand.meta.skill.title", "Skill"),
       createLabel: t("hand.meta.skill.create", "导入 Skill"),
       searchPlaceholder: t("hand.meta.skill.search", "搜索 Skill 名称、标识或我的标签"),
-      emptyTitle: t("hand.meta.skill.emptyTitle", "AI之手 · Skill 库"),
+      emptyTitle: t("hand.meta.skill.emptyTitle", "工具 · Skill 库"),
       emptyText: t("hand.meta.skill.emptyText", "从左侧选择一项 Skill 查看正文与我的标签，或点击上方按钮从本地目录 / SKILL.md 导入。"),
     };
   }
@@ -90,7 +90,7 @@ export function getTabMeta(kind: ResourceKind): {
       title: t("hand.meta.mcp.title", "MCP"),
       createLabel: t("hand.meta.mcp.create", "登记 MCP"),
       searchPlaceholder: t("hand.meta.mcp.search", "搜索 MCP 名称、协议或我的标签"),
-      emptyTitle: t("hand.meta.mcp.emptyTitle", "AI之手 · MCP 服务"),
+      emptyTitle: t("hand.meta.mcp.emptyTitle", "工具 · MCP 服务"),
       emptyText: t("hand.meta.mcp.emptyText", "从左侧选择一项 MCP 就地录入/查看加密密钥、签认执行目标与测试连通，或登记新的 MCP 服务。"),
     };
   }
@@ -98,7 +98,7 @@ export function getTabMeta(kind: ResourceKind): {
     title: t("hand.meta.combo.title", "工具组合"),
     createLabel: t("hand.meta.combo.create", "新建组合"),
     searchPlaceholder: t("hand.meta.combo.search", "搜索组合名称、说明或我的标签"),
-    emptyTitle: t("hand.meta.combo.emptyTitle", "AI之手 · 工具组合"),
+    emptyTitle: t("hand.meta.combo.emptyTitle", "工具 · 工具组合"),
     emptyText: t("hand.meta.combo.emptyText", "将常用的 Skill 与 MCP 打包成工具组合，供身份与项目组一键挂载。"),
   };
 }
