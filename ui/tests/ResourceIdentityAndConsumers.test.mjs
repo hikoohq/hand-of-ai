@@ -29,48 +29,18 @@ async function bundleAndLoad(contents) {
   return { mod: require(outfile), cleanup: () => rm(tmp, { recursive: true, force: true }) };
 }
 
-test("resource-identity-model detects dangling combination collisions, parses backend errors, and suggests safe IDs", async (t) => {
+test("resource-identity-model parses backend dangling collision errors, suggests safe IDs, and builds consumer jump payloads", async (t) => {
   const { mod, cleanup } = await bundleAndLoad(`
     export * from "../src/resource-identity-model.ts";
     export { consumerKindLabel } from "../src/hand-types.ts";
   `);
   t.after(cleanup);
 
-  const combos = [
-    {
-      id: "combo-a",
-      name: "研发套件",
-      revision: "r1",
-      items: [
-        { collection: "tool-manager.skills", id: "legacy-skill" },
-        { collection: "tool-manager.mcp", id: "legacy-mcp" },
-      ],
-    },
-    {
-      id: "combo-b",
-      name: "日常协作",
-      revision: "r2",
-      items: [{ collection: "tool-manager.skills", id: "existing-skill" }],
-    },
-  ];
-  const existingSkills = new Set(["existing-skill"]);
+  const existingSkills = new Set(["existing-skill", "legacy-skill-2"]);
 
-  assert.deepEqual(mod.resolveResourceIdentity({ id: "skill-1", targetId: "renamed-target" }), {
-    resourceId: "skill-1",
-    targetId: "renamed-target",
-    differs: true,
-  });
-  assert.deepEqual(
-    mod.findDanglingCombinationCollisions("skill", "legacy-skill", combos, existingSkills),
-    [{ id: "combo-a", name: "研发套件" }],
-  );
-  assert.deepEqual(
-    mod.findDanglingCombinationCollisions("skill", "existing-skill", combos, existingSkills),
-    [],
-  );
   assert.equal(
-    mod.suggestNonCollidingResourceId("legacy-skill", existingSkills, combos, "skill"),
-    "legacy-skill-2",
+    mod.suggestNonCollidingResourceId("legacy-skill", existingSkills, "skill"),
+    "legacy-skill-3",
   );
   assert.deepEqual(
     mod.readDanglingCombinationsFromError({

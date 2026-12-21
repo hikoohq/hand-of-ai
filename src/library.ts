@@ -267,7 +267,10 @@ export class OpenLibrary {
   }
 
   private async confirmDanglingCombinations(kind: "skill" | "mcp", id: string, confirmed: readonly string[] = []) {
-    const { resources } = await readCatalog(this.home, ["combination"]);
+    const { resources, errors } = await readCatalog(this.home, ["combination"]);
+    if (errors.length) throw failedPrecondition("Unable to verify tool combination references.", {
+      files: errors.map(({ file }) => file),
+    });
     const combinations = resources.flatMap(resource => resource.kind === "combination" &&
       resource.items.some(item => item.kind === kind && item.id === id) ? [{ id: resource.id, name: resource.name }] : []);
     if (combinations.some(combination => !confirmed.includes(combination.id))) {
@@ -707,6 +710,7 @@ export class OpenLibrary {
     if (readOnlyNative) throw failedPrecondition("Harness 原生 Skill 为只读。", { code: "HARNESS_ASSET_READONLY" });
     const revision = current ? (await this.marketSkillDocument(current)).revision : null;
     if (revision !== expectedRevision) throw conflict("Skill 已更改，请重新预览市场更新。");
+    if (!current) await this.confirmDanglingCombinations("skill", id);
     const saved = await putMarketSkill(this.home, id, document.files, {
       ...metadata, targetId: current?.targetId ?? metadata?.targetId ?? id,
     }, current);
@@ -729,6 +733,7 @@ export class OpenLibrary {
     const { current, readOnlyNative } = await this.readToolState("mcp", id);
     if (readOnlyNative) throw failedPrecondition("Harness 原生 MCP 为只读。", { code: "HARNESS_ASSET_READONLY" });
     if ((current ? configDigest(current.document) : null) !== expectedRevision) throw conflict("MCP 已更改，请重新预览市场更新。");
+    if (!current) await this.confirmDanglingCombinations("mcp", id);
     const next = { ...await bindMarketMcp(document, id, workspace), id, targetId: current?.targetId ?? id,
       [MARKET_MARKER]: current?.document[MARKET_MARKER] };
     const saved = parseJson("mcp", id, next) as Mcp;

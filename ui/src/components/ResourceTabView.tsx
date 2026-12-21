@@ -792,7 +792,6 @@ export function ResourceTabView({
             key={`create-skill:${createToken}`}
             allTags={allTags}
             existingIds={existingSkillIds}
-            combinations={combinations}
             exiting={createExiting}
             onBack={tier === "mobile" ? requestCancelCreate : undefined}
             onCancel={requestCancelCreate}
@@ -808,7 +807,6 @@ export function ResourceTabView({
             key={`create-mcp:${createToken}`}
             allTags={allTags}
             existingIds={existingMcpIds}
-            combinations={combinations}
             exiting={createExiting}
             onBack={tier === "mobile" ? requestCancelCreate : undefined}
             onCancel={requestCancelCreate}

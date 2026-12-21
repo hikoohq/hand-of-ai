@@ -406,6 +406,28 @@ test("Market Skill updates preserve nested private sidecars", async t => {
   assert.equal(await readFile(join(home, "skills", id, sidecar), "utf8"), local);
 });
 
+test("Market installs reject dangling references and unreadable combination files", async t => {
+  const { home, methods } = await setup(t);
+  const id = "review", kit = "review-kit";
+  const market = { callerKind: "plugin", callerId: "hikoo.market", callerPrivileges: ["market"] } as const;
+  const skillFile = { contentBase64: Buffer.from("---\nname: Review\ndescription: Review notes\n---\n").toString("base64"), mode: "100644" };
+  const skill = { files: { "SKILL.md": skillFile } };
+  const mcp = { specVersion: "1", name: "Review", type: "stdio", command: "node" };
+  await writeResource(home, "combination", kit, { specVersion: "1", name: "Review kit", items: [{ kind: "skill", id }, { kind: "mcp", id }] });
+  for (const [collection, document] of [["skills", skill], ["mcps", mcp]] as const) {
+    await assert.rejects(async () => methods[`market.${collection}.apply`]({ id, document, expectedRevision: null }, market), {
+      code: "CONFLICT", details: { code: "TOOL_DANGLING_COMBINATIONS", id, combinations: [{ id: kit, name: "Review kit" }] },
+    });
+  }
+  const file = kit + ".json";
+  await writeFile(join(home, "combinations", file), "{");
+  await assert.rejects(async () => methods["market.mcps.apply"]({ id, document: mcp, expectedRevision: null }, market), {
+    code: "FAILED_PRECONDITION", details: { files: [file] },
+  });
+  await assert.rejects(lstat(join(home, "skills", id)), { code: "ENOENT" });
+  await assert.rejects(lstat(join(home, "mcp", id + ".json")), { code: "ENOENT" });
+});
+
 test("Market Skill uninstall archives private files and retains the active Skill when archiving fails", async t => {
   const { home, methods, ui } = await setup(t);
   const id = "review", market = { callerKind: "plugin", callerId: "hikoo.market", callerPrivileges: ["market"] } as const;

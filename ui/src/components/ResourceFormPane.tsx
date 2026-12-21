@@ -35,14 +35,11 @@ import {
 import { clearStaleAutoFilledSkillFields } from "../hand-validation.js";
 import { t } from "../i18n.js";
 import {
-  basenameOfInputPath,
   buildComboFormPayload,
   buildMcpFormPayload,
   buildMcpFormValidationIssues,
   buildSkillFormPayload,
   buildSkillFormValidationIssues,
-  deriveCandidateResourceId,
-  findDanglingCombinationCollisions,
   mergeSkillInspectDraft,
   readDanglingCombinationsFromError,
   suggestNonCollidingResourceId,
@@ -79,7 +76,6 @@ export function SkillFormPane({
   existing,
   allTags,
   existingIds,
-  combinations,
   exiting = false,
   onBack,
   onCancel,
@@ -90,7 +86,6 @@ export function SkillFormPane({
   existing?: SkillDetail;
   allTags: string[];
   existingIds?: ReadonlySet<string>;
-  combinations?: readonly CombinationRecord[];
   exiting?: boolean;
   onBack?: () => void;
   onCancel: () => void;
@@ -292,19 +287,6 @@ export function SkillFormPane({
       fail(t("hand.val.contentRequired", "请输入 SKILL.md 正文内容。"), `${idPrefix}-content`);
       return;
     }
-    const fallbackName = trimmedName || (sourceMode === "directory" ? basenameOfInputPath(trimmedDir) : "");
-    const candidateId = !existing ? deriveCandidateResourceId(targetId, fallbackName) : null;
-    if (!existing && !confirmedCombinationIds) {
-      const collisions = findDanglingCombinationCollisions("skill", candidateId, combinations, existingIds);
-      if (collisions.length > 0 && candidateId) {
-        setPendingCollision({
-          resourceId: candidateId,
-          combinations: collisions,
-          suggestedId: suggestNonCollidingResourceId(candidateId, existingIds, combinations, "skill"),
-        });
-        return;
-      }
-    }
     setBusy(true);
     setPendingCollision(null);
     const sourceRect = shellRef.current?.getBoundingClientRect() ?? null;
@@ -330,12 +312,12 @@ export function SkillFormPane({
     } catch (err) {
       const serverCollision = readDanglingCombinationsFromError(err);
       if (!existing && serverCollision) {
-        const collidingId = serverCollision.id || candidateId || "";
+        const collidingId = serverCollision.id || targetId.trim() || "";
         setPendingCollision({
           resourceId: collidingId,
           combinations: serverCollision.combinations,
           suggestedId: collidingId
-            ? suggestNonCollidingResourceId(collidingId, existingIds, combinations, "skill")
+            ? suggestNonCollidingResourceId(collidingId, existingIds, "skill")
             : undefined,
         });
         return;
@@ -579,7 +561,6 @@ export function McpFormPane({
   existing,
   allTags,
   existingIds,
-  combinations,
   exiting = false,
   onBack,
   onCancel,
@@ -590,7 +571,6 @@ export function McpFormPane({
   existing?: McpDetail;
   allTags: string[];
   existingIds?: ReadonlySet<string>;
-  combinations?: readonly CombinationRecord[];
   exiting?: boolean;
   onBack?: () => void;
   onCancel: () => void;
@@ -799,18 +779,6 @@ export function McpFormPane({
       fail(mcpCredKeyError, transport === "stdio" ? `${idPrefix}-env` : `${idPrefix}-headers`);
       return;
     }
-    const candidateId = !existing ? deriveCandidateResourceId(targetId, trimmedName) : null;
-    if (!existing && !confirmedCombinationIds) {
-      const collisions = findDanglingCombinationCollisions("mcp", candidateId, combinations, existingIds);
-      if (collisions.length > 0 && candidateId) {
-        setPendingCollision({
-          resourceId: candidateId,
-          combinations: collisions,
-          suggestedId: suggestNonCollidingResourceId(candidateId, existingIds, combinations, "mcp"),
-        });
-        return;
-      }
-    }
     setBusy(true);
     setPendingCollision(null);
     const sourceRect = shellRef.current?.getBoundingClientRect() ?? null;
@@ -842,12 +810,12 @@ export function McpFormPane({
     } catch (err) {
       const serverCollision = readDanglingCombinationsFromError(err);
       if (!existing && serverCollision) {
-        const collidingId = serverCollision.id || candidateId || "";
+        const collidingId = serverCollision.id || targetId.trim() || "";
         setPendingCollision({
           resourceId: collidingId,
           combinations: serverCollision.combinations,
           suggestedId: collidingId
-            ? suggestNonCollidingResourceId(collidingId, existingIds, combinations, "mcp")
+            ? suggestNonCollidingResourceId(collidingId, existingIds, "mcp")
             : undefined,
         });
         return;

@@ -4,12 +4,6 @@ import {
   type McpBindingRow,
 } from "./hand-types.js";
 
-export interface ResourceIdentityDisplay {
-  resourceId: string;
-  targetId: string;
-  differs: boolean;
-}
-
 export interface DanglingCombinationCollision {
   id: string;
   name: string;
@@ -52,33 +46,6 @@ export interface ValidationIssueItem {
   message: string;
 }
 
-const VALID_ID_RE = /^[a-z0-9](?:[a-z0-9._-]{0,61}[a-z0-9])?$/;
-
-export function resolveResourceIdentity(resource: { id: string; targetId: string }): ResourceIdentityDisplay {
-  const resourceId = resource.id.trim();
-  const targetId = resource.targetId.trim() || resourceId;
-  return { resourceId, targetId, differs: resourceId !== targetId };
-}
-
-export function deriveCandidateResourceId(explicitTargetId: string, fallbackName: string): string | null {
-  const explicit = explicitTargetId.trim();
-  if (explicit) return explicit;
-  const slug = fallbackName
-    .normalize("NFKD")
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-|-$/g, "")
-    .slice(0, 63);
-  return slug && VALID_ID_RE.test(slug) ? slug : null;
-}
-
-export function basenameOfInputPath(rawPath: string): string {
-  const cleaned = rawPath.trim().replace(/[\\/]+$/, "");
-  if (!cleaned) return "";
-  const parts = cleaned.split(/[\\/]/);
-  return parts[parts.length - 1] ?? "";
-}
-
 export function collectionForLeafKind(kind: "skill" | "mcp"): "tool-manager.skills" | "tool-manager.mcp" {
   return kind === "skill" ? "tool-manager.skills" : "tool-manager.mcp";
 }
@@ -92,21 +59,6 @@ export function findParentCombinations(
   return combinations.filter((combo) =>
     combo.items.some((item) => item.collection === collection && item.id === resourceId),
   );
-}
-
-export function findDanglingCombinationCollisions(
-  kind: "skill" | "mcp",
-  candidateId: string | null | undefined,
-  combinations: readonly CombinationRecord[] | undefined,
-  existingIds?: ReadonlySet<string>,
-): DanglingCombinationCollision[] {
-  const id = candidateId?.trim();
-  if (!id || !combinations?.length) return [];
-  if (existingIds?.has(id)) return [];
-  return findParentCombinations(kind, id, combinations).map((combo) => ({
-    id: combo.id,
-    name: combo.name,
-  }));
 }
 
 export function readDanglingCombinationsFromError(err: unknown): DanglingCollisionErrorInfo | null {
@@ -132,17 +84,11 @@ export function readDanglingCombinationsFromError(err: unknown): DanglingCollisi
 export function suggestNonCollidingResourceId(
   baseId: string,
   existingIds: ReadonlySet<string> | undefined,
-  combinations: readonly CombinationRecord[] | undefined,
   kind: "skill" | "mcp",
 ): string {
   const normalized = baseId.trim().replace(/-+$/, "") || kind;
   const occupied = new Set<string>(existingIds ? Array.from(existingIds) : []);
-  const collection = collectionForLeafKind(kind);
-  for (const combo of combinations ?? []) {
-    for (const item of combo.items) {
-      if (item.collection === collection) occupied.add(item.id);
-    }
-  }
+  occupied.add(normalized);
   for (let suffix = 2; suffix < 1000; suffix += 1) {
     const tail = `-${suffix}`;
     const stem = normalized.slice(0, Math.max(1, 63 - tail.length)).replace(/[._-]+$/, "") || kind;
