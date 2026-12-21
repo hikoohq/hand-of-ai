@@ -520,7 +520,7 @@ export class OpenLibrary {
     if (updateOnly && !current) throw notFound("Tool not found.");
     if (readOnlyNative)
       throw failedPrecondition("Harness 原生 MCP 为只读，请在来源引擎中编辑。", { code: "HARNESS_ASSET_READONLY" });
-    if (current && (!p.id || p.confirmedCombinationIds !== undefined)) {
+    if (current && !p.id) {
       throw conflict(`MCP 没能保存，ID「${id}」已经被占用了。请换一个 ID，或回到列表编辑原有的这一项。`, {
         code: "MCP_ID_EXISTS",
         id,

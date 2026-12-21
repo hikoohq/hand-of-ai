@@ -260,7 +260,11 @@ test("MCP credentials stay in Vault and obsolete keys are deleted", async (t) =>
     [[["TOKEN", false], ["NEW", true]], ["updated"]]);
   await saveInline({ ...config, id, description: "  " });
   assert.equal((await getInline()).description, undefined);
-  await ui("mcp.save", { id, name: config.name, transport: "http", url: "https://example.invalid/mcp", cwd: "./ignored" });
+  await ui("mcp.save", { id, name: config.name, transport: "http", url: "https://example.invalid/mcp", cwd: "./ignored",
+    confirmedCombinationIds: [] });
+  await assert.rejects(() => ui("mcp.save", { ...config, targetId: id, confirmedCombinationIds: [] }), {
+    code: "CONFLICT", details: { code: "MCP_ID_EXISTS", id },
+  });
   assert.deepEqual([...vault], []);
   assert.deepEqual((await ui<{ marketCategories: string[] }>("mcp.get", { id })).marketCategories, ["工程"]);
   assert.equal(await ui("mcp.delete", { id }), true);
@@ -454,7 +458,8 @@ test("Consumers include enabled local seats and expand combinations", async (t) 
   for (const id of ["writer", "writer2"]) await writeResource(home, "identity", id, { specVersion: "1", name: writer.name, harness: "local", tools: [combo] });
   const root = join(home, "project"), seat = { id: "on", name: "Seat", overrideName: "Lead", identity: "writer", role: "", tools: [personal] };
   await writeResource(home, "workspace", "ws", { specVersion: "1", name: "Workspace", rootPath: root });
-  await writeWorkspaceFile(root, { specVersion: "1", id: "ws", name: "Workspace", repos: [] });
+  const workspace = { specVersion: "1", id: "ws", name: "Workspace", repos: [] };
+  await writeWorkspaceFile(root, workspace);
   await writeGroup(root, { specVersion: "1", name: "Group", leadMemberId: seat.id, rules: "", lifecycle: "completed", sharedTools: [shared],
     members: [seat, { ...seat, id: "off", disabled: true }] });
   const call = async <T>(method: string, input: Params = {}) => await methods["tooling.consumers." + method](input, externalPlugin) as T;
@@ -479,7 +484,11 @@ test("Consumers include enabled local seats and expand combinations", async (t) 
     writer, { ...writer, ref: "identity:writer2" }, { ref: "member:ws:on", label: "项目组席位", name: "Group · Lead" }] });
   const cycle = new Map<string, Selection[]>([[combo.id, [{ kind: "combination", id: "nested" }]], ["nested", [combo, leaf]]]);
   assert.ok(usesTool(layers, ref, cycle) && usesTool(layers, { ...comboRef, id: "nested" }, cycle));
-  await writeWorkspaceFile(root, { specVersion: "1", id: "other", name: "Workspace", repos: [] });
+  await writeWorkspaceFile(root, { ...workspace, archived: false });
+  const reopened = (await call<ConsumerTargetsResult>("targets")).targets.find(target => target.ref === "member:ws:on");
+  assert.ok(reopened);
+  assert.equal(reopened.archived, undefined);
+  await writeWorkspaceFile(root, { ...workspace, id: "other" });
   const replaced = await call<ConsumerTargetsResult>("targets");
   assert.deepEqual([replaced.complete, replaced.targets.some(target => target.ref === "member:ws:on")], [false, false]);
 });

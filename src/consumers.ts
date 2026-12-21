@@ -1,6 +1,7 @@
 import { join } from "node:path";
 import { invalidArgument, notFound, resolveIdentityNameTemplate } from "@hikoo-core/ai-law-contracts";
-import { readCatalog, readGroup, readWorkspaceFile, type Identity, type Resource, type Selection } from "@hikoo-core/ai-scroll-spec";
+import { readCatalog, readGroup, readWorkspaceFile, resolveWorkspaceArchived,
+  type Identity, type Resource, type Selection } from "@hikoo-core/ai-scroll-spec";
 import { hikooIdSchema, readJsonValidated, z } from "@hikoo-core/ai-tide-core";
 import {
   COLLECTIONS,
@@ -121,7 +122,8 @@ export class ConsumersDirectory {
         }
         const group = await readGroup(workspace.rootPath);
         if (!group) continue;
-        const location = { groupId: workspace.id, groupName: group.name, ...(group.lifecycle === "completed" && { archived: true }) };
+        const archived = resolveWorkspaceArchived(declared, group.lifecycle);
+        const location = { groupId: workspace.id, groupName: group.name, ...(archived && { archived: true }) };
         for (const member of group.members.filter(member => member.disabled !== true)) {
           const name = member.overrideName?.trim() || member.name;
           const identity = member.identity ? identities.get(member.identity) : undefined;
