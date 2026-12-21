@@ -1,6 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
-  AdvancedSection,
   Button,
   ConfigSectionCard,
   Field,
@@ -245,14 +244,9 @@ export function McpSecretsPanel({
         }
       >
         {allBindings.length === 0 ? (
-          <AdvancedSection
-            id={`hand-mcp-secrets-empty-${mcp.id}`}
-            title={t("hand.secrets.emptyFoldShort", "凭据绑定说明")}
-          >
-            <p className="sp-meta" style={{ margin: 0 }}>
-              {t("hand.secrets.emptyInline", "未声明环境变量或请求头凭据；可在「连接配置」页签中添加键名。")}
-            </p>
-          </AdvancedSection>
+          <p className="sp-meta" style={{ margin: 0 }}>
+            {t("hand.secrets.emptyInline", "未声明环境变量或请求头凭据；可在「连接配置」页签中添加键名。")}
+          </p>
         ) : (
           <div className="hand-secret-list">
             {allBindings.map((row) => {

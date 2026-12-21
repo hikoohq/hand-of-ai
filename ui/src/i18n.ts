@@ -206,9 +206,9 @@ const HAND_MESSAGES: MessageBundle = {
   "hand.detail.upstreamTitle": { "zh-CN": "上游有可用更新（v{from} → v{to}）", en: "Upstream update available (v{from} → v{to})" },
   "hand.detail.upstreamText": { "zh-CN": "查看三方差异并按需合并上游主干更新，你的本地修改与私人标签会被自动保护。", en: "Review 3-way diff and merge upstream changes while preserving local edits and private tags." },
   "hand.detail.skillNativeTitle": { "zh-CN": "来自 {name} · 软链关联", en: "From {name} · Symlinked" },
-  "hand.detail.skillNativeText": { "zh-CN": "源文件原地保留在原 AI 引擎目录，支持跨引擎挂给其他 AI 引擎、自定义身份与项目组。可自由维护下方我的标签；点击「断开关联」只移除软链，100% 不删原文件。", en: "Original files stay untouched in the source AI engine directory. Unlinking only removes the managed symlink." },
+  "hand.detail.skillNativeText": { "zh-CN": "源文件保留在原 AI 引擎目录，可跨引擎复用并添加标签；断开关联仅移除软链，不删原文件。", en: "Original files stay untouched in the source AI engine directory. Unlinking only removes the managed symlink." },
   "hand.detail.mcpNativeTitle": { "zh-CN": "来自 {name} · 安全映射", en: "From {name} · Mapped" },
-  "hand.detail.mcpNativeText": { "zh-CN": "配置由原 AI 引擎只读映射（敏感键已自动隔离进 Vault，原配置文件一字未改），可供其他引擎跨引擎选用。点击「断开关联」只移除受管映射与 Vault 副本，绝不改原文件。", en: "Read-only mapping from the source AI engine with secrets isolated in Vault. Unlinking never modifies the source config." },
+  "hand.detail.mcpNativeText": { "zh-CN": "由原 AI 引擎只读映射，敏感键自动隔离进本机加密库；断开关联不修改原配置文件。", en: "Read-only mapping from the source AI engine with secrets isolated locally. Unlinking never modifies the source config." },
 
   "hand.secrets.title": { "zh-CN": "就地密钥与环境绑定", en: "In-Place Secrets & Bindings" },
   "hand.secrets.sub": { "zh-CN": "敏感值仅加密写入本机 Vault，绝不落开放 JSON。", en: "Secret values are encrypted directly into local Vault and never written to open JSON." },
@@ -347,7 +347,7 @@ const HAND_MESSAGES: MessageBundle = {
   "hand.consumers.cardSummary": { "zh-CN": "点击查看该使用方的工具层级合并结果与冲突诊断。", en: "Inspect resolved tool layers and conflict diagnostics for this consumer." },
   "hand.consumers.scopeAria": { "zh-CN": "使用方状态筛选", en: "Filter consumers by mounting status" },
   "hand.consumers.scopeEffective": { "zh-CN": "已挂载/冲突", en: "Active" },
-  "hand.consumers.scopeEffectiveTitle": { "zh-CN": "仅看已挂载工具或存在冲突的使用方（默认高信噪比视图）", en: "Show only mounted or conflicted consumers" },
+  "hand.consumers.scopeEffectiveTitle": { "zh-CN": "仅看已挂载工具或存在冲突的使用方", en: "Show only mounted or conflicted consumers" },
   "hand.consumers.scopeMounted": { "zh-CN": "已挂载", en: "Mounted" },
   "hand.consumers.scopeIssues": { "zh-CN": "有冲突", en: "Issues" },
   "hand.consumers.scopeAll": { "zh-CN": "全部", en: "All" },
@@ -370,7 +370,7 @@ const HAND_MESSAGES: MessageBundle = {
   "hand.consumers.metricIssues": { "zh-CN": "冲突/问题", en: "Issues" },
   "hand.consumers.metricLayers": { "zh-CN": "来源层", en: "Layers" },
   "hand.consumers.emptyDefaultTitle": { "zh-CN": "当前范围内无已挂载或冲突使用方", en: "No mounted or conflicted consumers in view" },
-  "hand.consumers.emptyDefaultText": { "zh-CN": "共有 {total} 个使用方（含 {unmounted} 个未挂载空项{archivedPart}），已按高信噪比规则收起。", en: "{total} total consumers ({unmounted} unmounted{archivedPart}) are hidden by default." },
+  "hand.consumers.emptyDefaultText": { "zh-CN": "共有 {total} 个使用方（含 {unmounted} 个未挂载空项{archivedPart}），默认仅展示已挂载或有冲突的项。", en: "{total} total consumers ({unmounted} unmounted{archivedPart}) are hidden by default." },
   "hand.consumers.emptyArchivedPart": { "zh-CN": "、{count} 个已归档席位", en: ", {count} archived" },
   "hand.consumers.actionShowAll": { "zh-CN": "查看全部使用方", en: "Show All Consumers" },
   "hand.consumers.actionShowArchived": { "zh-CN": "显示已归档 ({count})", en: "Show Archived ({count})" },
@@ -731,6 +731,7 @@ const HAND_MESSAGES: MessageBundle = {
   "hand.adv.sum.tags": { "zh-CN": "标签 {count}", en: "{count} tags" },
   "hand.secrets.emptyFoldShort": { "zh-CN": "凭据绑定说明", en: "Credential Binding Note" },
   "hand.target.diagShort": { "zh-CN": "执行目标核验与摘要诊断", en: "Target Verification & Digest" },
+  "hand.target.approvedShort": { "zh-CN": "已签认", en: "Approved" },
   "hand.target.sumPending": { "zh-CN": "待签认", en: "Unapproved" },
 };
 

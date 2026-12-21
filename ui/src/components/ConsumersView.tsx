@@ -549,7 +549,7 @@ export function ConsumersView({
                       value: "effective",
                       label: t("hand.consumers.scopeEffective", "已挂载/冲突"),
                       count: scopeCounts.effective,
-                      title: t("hand.consumers.scopeEffectiveTitle", "仅看已挂载工具或存在冲突的使用方（默认高信噪比视图）"),
+                      title: t("hand.consumers.scopeEffectiveTitle", "仅看已挂载工具或存在冲突的使用方"),
                     },
                     {
                       value: "mounted",
@@ -642,7 +642,7 @@ export function ConsumersView({
                         text={
                           hasSecondaryFilters
                             ? t("hand.consumers.emptyMatchText", "试试清空搜索词或调整类型、项目组与状态筛选。")
-                            : t("hand.consumers.emptyDefaultText", "共有 {total} 个使用方（含 {unmounted} 个未挂载空项{archivedPart}），已按高信噪比规则收起。", {
+                            : t("hand.consumers.emptyDefaultText", "共有 {total} 个使用方（含 {unmounted} 个未挂载空项{archivedPart}），默认仅展示已挂载或有冲突的项。", {
                                 total: targets.length,
                                 unmounted: unmountedCount,
                                 archivedPart:

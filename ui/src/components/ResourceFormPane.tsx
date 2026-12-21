@@ -953,7 +953,6 @@ export function McpFormPane({
             <AdvancedSection
               id={existing ? "hand-mcp-edit-adv" : "hand-mcp-create-adv"}
               title={existing ? t("hand.adv.mcpDetailMore", "标识、工作目录与凭据键名声明") : t("hand.adv.mcpMore", "标识、工作目录、凭据声明与标签")}
-              defaultOpen={Boolean(hasSecretDraft)}
               hasError={Boolean(!mcpIdCheck.valid || mcpCredKeyError)}
               summaryItems={[
                 ...(targetId.trim() ? [{ key: "id", label: t("hand.adv.sum.customId", "自定标识") }] : []),

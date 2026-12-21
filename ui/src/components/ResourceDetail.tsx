@@ -220,12 +220,6 @@ function ResourceTaxonomyCard({
   return (
     <ConfigSectionCard
       title={fromMarket ? t("hand.detail.myTagsMarket", "我的标签与市场来源") : t("hand.detail.myTags", "我的标签")}
-      actions={
-        <HelpTip
-          fieldLabel={t("hand.detail.myTags", "我的标签")}
-          content={t("hand.detail.myTagsSubUnified", "私人标签仅本机生效，随底部「保存」一并落盘，升级与导出绝不外泄。")}
-        />
-      }
       dirty={dirty}
     >
       <div className="hand-dual-stack">
@@ -558,7 +552,7 @@ function SkillDetailView(props: ResourceDetailProps & { data: SkillDetail; usage
                       fieldLabel={t("hand.pill.readonlyShort", "原生只读")}
                       content={t(
                         "hand.detail.skillNativeText",
-                        "源文件原地保留在原 AI 引擎目录，支持跨引擎挂给其他 AI 引擎、自定义身份与项目组。可自由维护下方我的标签；点击「断开关联」只移除软链，100% 不删原文件。",
+                        "源文件保留在原 AI 引擎目录，可跨引擎复用并添加标签；断开关联仅移除软链，不删原文件。",
                       )}
                     />
                   </span>
@@ -1061,13 +1055,24 @@ function McpDetailView(props: ResourceDetailProps & { data: McpDetail; usage: Co
     if (!pageDraft.draft.name.trim()) {
       list.push({
         fieldId: `${idPrefix}-name`,
+        tabId: "conn",
         label: t("hand.form.name", "名称"),
         message: t("hand.val.nameRequired", "请输入名称。"),
+      });
+    }
+    const idCheck = validateHikooIdInput(pageDraft.draft.targetId, { required: false });
+    if (!idCheck.valid) {
+      list.push({
+        fieldId: `${idPrefix}-target`,
+        tabId: "conn",
+        label: t("hand.form.targetIdOpt", "工具标识（可选）"),
+        message: idCheck.message,
       });
     }
     if (pageDraft.draft.transport === "stdio" && !pageDraft.draft.command.trim()) {
       list.push({
         fieldId: `${idPrefix}-cmd`,
+        tabId: "conn",
         label: t("hand.detail.propCommand", "执行入口"),
         message: t("hand.val.commandRequired", "请输入可执行命令。"),
       });
@@ -1075,12 +1080,37 @@ function McpDetailView(props: ResourceDetailProps & { data: McpDetail; usage: Co
     if (mcpEditUrlError) {
       list.push({
         fieldId: `${idPrefix}-url`,
+        tabId: "conn",
         label: t("hand.detail.propUrl", "服务地址"),
         message: mcpEditUrlError,
       });
     }
+    try {
+      credentialKeys(pageDraft.draft.transport === "stdio" ? pageDraft.draft.envText : pageDraft.draft.headersText);
+    } catch (err) {
+      list.push({
+        fieldId: pageDraft.draft.transport === "stdio" ? `${idPrefix}-env` : `${idPrefix}-headers`,
+        tabId: "conn",
+        label:
+          pageDraft.draft.transport === "stdio"
+            ? t("hand.form.envKeys", "Vault 环境变量键名（每行一个）")
+            : t("hand.form.headerKeys", "需要 Vault 注入的请求头键名（每行一个）"),
+        message: errorText(err),
+      });
+    }
     return list;
-  }, [idPrefix, locale, mcpEditUrlError, pageDraft.draft.command, pageDraft.draft.name, pageDraft.draft.transport, readOnly]);
+  }, [
+    idPrefix,
+    locale,
+    mcpEditUrlError,
+    pageDraft.draft.command,
+    pageDraft.draft.envText,
+    pageDraft.draft.headersText,
+    pageDraft.draft.name,
+    pageDraft.draft.targetId,
+    pageDraft.draft.transport,
+    readOnly,
+  ]);
 
   const panelClass = `spc-panel hand-detail-cards${justCreated ? " spc-unlock-enter" : ""}`;
 
@@ -1148,7 +1178,7 @@ function McpDetailView(props: ResourceDetailProps & { data: McpDetail; usage: Co
                     fieldLabel={t("hand.pill.readonlyShort", "原生只读")}
                     content={t(
                       "hand.detail.mcpNativeText",
-                      "配置由原 AI 引擎只读映射（敏感键已自动隔离进 Vault，原配置文件一字未改），可供其他引擎跨引擎选用。点击「断开关联」只移除受管映射与 Vault 副本，绝不改原文件。",
+                      "由原 AI 引擎只读映射，敏感键自动隔离进本机加密库；断开关联不修改原配置文件。",
                     )}
                   />
                 </span>
@@ -1473,6 +1503,11 @@ function McpDetailView(props: ResourceDetailProps & { data: McpDetail; usage: Co
         validationIssues={mcpValidationIssues}
         errorText={saveError}
         changeToken={pageDraft.changeToken}
+        onSwitchTab={(tabId) => {
+          if (tabId === "conn" || tabId === "secrets" || tabId === "tagsSource" || tabId === "refs") {
+            setSubTab(tabId);
+          }
+        }}
         onSave={handleSaveMcp}
         onReset={() => {
           setSaveError(null);

@@ -228,7 +228,6 @@ export function McpTargetPanel({
   return (
     <ConfigSectionCard
       title={t("hand.target.title", "目标签认与连接检查")}
-      subtitle={t("hand.target.sub", "核验解析命令与适配器摘要并签认后，才能安全注入会话与测连。")}
       badge={
         <StatusBadge tone={preview?.granted ? "ok" : "waiting"}>
           {preview?.granted
@@ -332,17 +331,8 @@ export function McpTargetPanel({
             />
           )}
 
-          {preview && (
-            <AdvancedSection
-              id={`hand-mcp-target-diag-${mcp.id}`}
-              title={t("hand.target.diagShort", "执行目标核验与摘要诊断")}
-              defaultOpen={!preview.granted}
-              summaryItems={
-                !preview.granted
-                  ? [{ key: "pending", label: t("hand.target.sumPending", "待签认"), tone: "warn" }]
-                  : []
-              }
-            >
+          {preview && (() => {
+            const targetDiagCard = (
               <div className="hand-target-card">
                 <div className="hand-secret-head">
                   <span className="sp-field-label">{t("hand.target.verifyTitle", "生效执行目标核验")}</span>
@@ -376,8 +366,20 @@ export function McpTargetPanel({
                   ]}
                 />
               </div>
-            </AdvancedSection>
-          )}
+            );
+            return preview.granted ? (
+              <AdvancedSection
+                id={`hand-mcp-target-diag-${mcp.id}`}
+                title={t("hand.target.diagShort", "执行目标核验与摘要诊断")}
+                emptySummary={t("hand.target.approvedShort", "已签认")}
+                summaryItems={[]}
+              >
+                {targetDiagCard}
+              </AdvancedSection>
+            ) : (
+              targetDiagCard
+            );
+          })()}
         </div>
       )}
     </ConfigSectionCard>

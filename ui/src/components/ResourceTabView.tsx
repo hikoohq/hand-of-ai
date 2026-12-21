@@ -975,7 +975,12 @@ export function ResourceTabView({
                     {t("hand.market.installFromMarket", "从市场安装")}
                   </Button>
                 )}
-                <Button size="small" variant="primary" data-action={`create-${kind}`} onClick={openCreatePane}>
+                <Button
+                  size="small"
+                  variant={items.length === 0 && visibleBuiltinMcps.length === 0 ? "quiet" : "primary"}
+                  data-action={`create-${kind}`}
+                  onClick={openCreatePane}
+                >
                   {meta.createLabel}
                 </Button>
               </>
