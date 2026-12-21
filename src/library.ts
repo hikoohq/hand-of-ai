@@ -266,6 +266,15 @@ export class OpenLibrary {
     });
   }
 
+  private async confirmDanglingCombinations(kind: "skill" | "mcp", id: string, confirmed: readonly string[] = []) {
+    const { resources } = await readCatalog(this.home, ["combination"]);
+    const combinations = resources.flatMap(resource => resource.kind === "combination" &&
+      resource.items.some(item => item.kind === kind && item.id === id) ? [{ id: resource.id, name: resource.name }] : []);
+    if (combinations.some(combination => !confirmed.includes(combination.id))) {
+      throw conflict("此资源 ID 会恢复工具组合中的缺失引用。", { code: "TOOL_DANGLING_COMBINATIONS", id, combinations });
+    }
+  }
+
   async list(p: Document) {
     const ks: Kind[] = p.collection === COLLECTIONS.TOOLS ? ["skill", "mcp"] : [kind(p.collection)];
     const [{ resources, errors }, userTags, links, adopted] = await Promise.all([
@@ -386,7 +395,7 @@ export class OpenLibrary {
       warnings: r.warnings,
     };
   }
-  async saveSkill(p: Document, replace = false) {
+  async saveSkill(p: Document & { confirmedCombinationIds?: string[] }, replace = false) {
     const { skills } = await readHarnessNativeLinks(this.home);
     const assertWritable = (id: string) => {
       if (Object.hasOwn(skills, id))
@@ -443,7 +452,10 @@ export class OpenLibrary {
       targetId,
     };
     const tags = userTags;
-    const prepareStage = tags === undefined ? undefined : () => this.userTags.set("skill", id, tags);
+    const prepareStage = !replace || tags !== undefined ? async () => {
+      if (!replace) await this.confirmDanglingCombinations("skill", id, p.confirmedCombinationIds);
+      if (tags !== undefined) await this.userTags.set("skill", id, tags);
+    } : undefined;
     return prior && "files" in source && p.files === undefined
       ? putSkillEdits(this.home, prior, metadata, source.files, prepareStage)
       : putSkill(this.home, id, source, metadata, replace, prepareStage);
@@ -482,10 +494,12 @@ export class OpenLibrary {
         : { url: c.url, env: [], headers: rows }),
     };
   }
-  async importMcp(id: string, document: unknown) {
+  async importMcp(id: string, document: unknown, confirmedCombinationIds?: string[]) {
     const doc = object(document, "MCP");
     parseJson("mcp", id, doc);
     try {
+      const { current } = await this.readToolState("mcp", id);
+      if (!current) await this.confirmDanglingCombinations("mcp", id, confirmedCombinationIds);
       await writeResource(this.home, "mcp", id, doc, { createOnly: true });
     } catch (error) {
       if (isVortexError(error) && error.code === "ALREADY_EXISTS") {
@@ -498,7 +512,7 @@ export class OpenLibrary {
     }
     return { id };
   }
-  async saveMcp(p: Document & { clearSecretKeys?: string[] }, updateOnly = false) {
+  async saveMcp(p: Document & { clearSecretKeys?: string[]; confirmedCombinationIds?: string[] }, updateOnly = false) {
     const name = string(p.name, "name"),
       id = toId(p.id ?? p.targetId, name),
       transport = p.transport;
@@ -506,7 +520,7 @@ export class OpenLibrary {
     if (updateOnly && !current) throw notFound("Tool not found.");
     if (readOnlyNative)
       throw failedPrecondition("Harness 原生 MCP 为只读，请在来源引擎中编辑。", { code: "HARNESS_ASSET_READONLY" });
-    if (!p.id && current) {
+    if (current && (!p.id || p.confirmedCombinationIds !== undefined)) {
       throw conflict(`MCP 没能保存，ID「${id}」已经被占用了。请换一个 ID，或回到列表编辑原有的这一项。`, {
         code: "MCP_ID_EXISTS",
         id,
@@ -579,7 +593,8 @@ export class OpenLibrary {
     }
     const deletedKeys = new Set([...prevSecretKeys.filter(key => !nextSecretKeys.has(key)), ...clearSecretKeys]);
     const priorUserTags = prior && userTags !== undefined ? await this.userTags.get(prior) : undefined;
-    await writeResource(this.home, "mcp", id, patch);
+    if (!prior) await this.confirmDanglingCombinations("mcp", id, p.confirmedCombinationIds);
+    await writeResource(this.home, "mcp", id, patch, { createOnly: !prior });
     try {
       if (userTags !== undefined) await this.userTags.set("mcp", id, userTags);
       for (const key of deletedKeys) {

@@ -125,10 +125,11 @@ export interface ConsumerTargetItem {
 }
 
 interface ConsumerMountTarget {
-  targetType: "identity" | "group-member";
+  targetType: "identity" | "group-member" | "secretary";
   identityId?: string;
   groupId?: string;
   memberId?: string;
+  secretaryId?: string;
   skillCount: number;
   mcpCount: number;
   toolCount: number;

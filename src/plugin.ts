@@ -72,6 +72,7 @@ const resolveSchema = z.object({
 const userTags = z.array(nonEmptyStringSchema).max(32);
 const userTagsSchema = userTags.optional();
 const tagsOnlySaveSchema = z.strictObject({ id: hikooIdSchema, userTags });
+const confirmedCombinationIds = z.array(hikooIdSchema).optional();
 
 const skillSaveSchema = z.object({
   id: hikooIdSchema.optional(),
@@ -83,6 +84,7 @@ const skillSaveSchema = z.object({
   description: z.string().optional(),
   content: z.string().optional(),
   files: z.record(z.string(), z.string()).optional(),
+  confirmedCombinationIds,
 });
 
 const mcpSaveSchema = z.object({
@@ -244,9 +246,10 @@ export function createHandOfAiPlugin(): PluginModule {
         "ui.mcp.save": rpcMethod({
           access: "ownUi",
           serialize: true,
-          input: z.union([tagsOnlySaveSchema, z.object({ id: hikooIdSchema, document: z.unknown() }), mcpSaveSchema]),
+          input: z.union([tagsOnlySaveSchema, z.object({ id: hikooIdSchema, document: z.unknown(), confirmedCombinationIds }),
+            mcpSaveSchema.extend({ confirmedCombinationIds })]),
           handler: (p) => {
-            if ("document" in p) return lib.importMcp(p.id, p.document);
+            if ("document" in p) return lib.importMcp(p.id, p.document, p.confirmedCombinationIds);
             if ("transport" in p) return lib.saveMcp(p);
             return lib.saveUserTags({ collection: COLLECTIONS.MCP, id: p.id, tags: p.userTags });
           },

@@ -1,5 +1,7 @@
-import { invalidArgument, notFound } from "@hikoo-core/ai-law-contracts";
+import { join } from "node:path";
+import { invalidArgument, notFound, resolveIdentityNameTemplate } from "@hikoo-core/ai-law-contracts";
 import { readCatalog, readGroup, readWorkspaceFile, type Identity, type Resource, type Selection } from "@hikoo-core/ai-scroll-spec";
+import { hikooIdSchema, readJsonValidated, z } from "@hikoo-core/ai-tide-core";
 import {
   COLLECTIONS,
   type ConsumerFindResult,
@@ -13,8 +15,21 @@ import {
 
 const LOCAL_PROVIDER = "__local__";
 const collections = { skill: COLLECTIONS.SKILLS, mcp: COLLECTIONS.MCP, combination: COLLECTIONS.COMBINATIONS };
-type ConsumerLocation = Pick<ConsumerTargetEntry, "targetType" | "identityId" | "groupId" | "groupName" | "memberId" | "archived">;
+type ConsumerLocation = Pick<ConsumerTargetEntry, "targetType" | "identityId" | "groupId" | "groupName" | "memberId" | "secretaryId" | "archived">;
 type LocalConsumer = Pick<ConsumerTargetEntry, "routeId" | "ref" | "kindLabel" | "name"> & ConsumerLocation & { layers: ResolveLayer[] };
+
+const secretaryFields = z.object({
+  enabled: z.boolean().default(false), identity: z.string().optional(), harness: hikooIdSchema.optional(), name: z.string().optional(),
+});
+const secretaryRegistry = z.object({ items: z.array(secretaryFields.extend({ id: hikooIdSchema })) });
+
+async function readSecretaries(home: string) {
+  const directory = join(home, "secretary");
+  const registry = await readJsonValidated(join(directory, "secretaries.json"), secretaryRegistry);
+  if (registry) return registry.items;
+  const legacy = await readJsonValidated(join(directory, "config.json"), secretaryFields);
+  return legacy ? [{ ...legacy, id: "default" }] : [];
+}
 
 function toolRef({ kind, id, version }: Selection): ToolRef {
   return { collection: collections[kind], id, ...(version !== undefined && { version }) };
@@ -72,10 +87,13 @@ export class ConsumersDirectory {
   ) {}
 
   private async localConsumers() {
-    const { resources, errors } = await readCatalog(this.home, ["identity", "workspace"]);
+    const [{ resources, errors }, secretaries] = await Promise.all([
+      readCatalog(this.home, ["identity", "workspace"]),
+      readSecretaries(this.home).catch(() => undefined),
+    ]);
     const identities = new Map<string, Identity>();
     const consumers: LocalConsumer[] = [];
-    let complete = errors.length === 0;
+    let complete = errors.length === 0 && secretaries !== undefined;
     const add = (ref: string, kindLabel: string, name: string, layers: ResolveLayer[], location: ConsumerLocation) => {
       consumers.push({ routeId: encodeRoute(ref), ref, kindLabel, name, layers, ...location });
     };
@@ -84,6 +102,14 @@ export class ConsumersDirectory {
       identities.set(resource.id, resource);
       add("identity:" + resource.id, "身份", resource.name, [toolLayer("身份：" + resource.name, resource.tools)],
         { targetType: "identity", identityId: resource.id });
+    }
+    for (const secretary of secretaries ?? []) {
+      if (!secretary.enabled) continue;
+      const { id, identity: identityId, harness } = secretary;
+      const identity = identityId ? identities.get(identityId) : undefined;
+      const name = resolveIdentityNameTemplate(secretary.name?.trim() || "秘书", identity?.name, [identityId, harness, id]);
+      const layers = identity?.tools.length ? [toolLayer("身份：" + identity.name, identity.tools)] : [];
+      add("secretary:" + id, "秘书", name, layers, { targetType: "secretary", secretaryId: id, identityId });
     }
     for (const workspace of resources) {
       if (workspace.kind !== "workspace") continue;
@@ -147,8 +173,9 @@ export class ConsumersDirectory {
     const { consumers } = await this.localConsumers();
     const consumer = consumers.find(target => target.ref === ref);
     if (!consumer) throw notFound("Consumer not found.");
-    const { name, layers, targetType, identityId, groupId, memberId } = consumer;
+    const { name, layers, targetType, identityId, groupId, memberId, secretaryId } = consumer;
     const resolved = await this.resolve(layers);
-    return { name, layers, targetType, identityId, groupId, memberId, ...countTools(resolved.tools), issues: [], resolved };
+    return { name, layers, targetType, identityId, groupId, memberId, ...(secretaryId && { secretaryId }),
+      ...countTools(resolved.tools), issues: [], resolved };
   }
 }
