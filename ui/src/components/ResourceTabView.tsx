@@ -52,6 +52,7 @@ import {
   type SkillDetail,
 } from "../hand-types.js";
 import { t } from "../i18n.js";
+import { findParentCombinations } from "../resource-identity-model.js";
 import { BuiltinMcpDetail, BuiltinMcpSection, filterBuiltinMcps } from "./BuiltinMcpSection.js";
 import { ResourceDetail, type InlineSavedMeta, type LoadedResourceDetail } from "./ResourceDetail.js";
 import {
@@ -543,9 +544,7 @@ export function ResourceTabView({
       if (!bridge) return;
       const source = (kind === "skill" ? skills : kind === "mcp" ? mcp : []).find((it) => it.id === id)?.harnessSource;
       if (kind === "skill") {
-        const affectedCombos = combinations.filter((c) =>
-          c.items.some((it) => it.collection === "tool-manager.skills" && it.id === id),
-        );
+        const affectedCombos = findParentCombinations("skill", id, combinations);
         const parts = [
           affectedCombos.length > 0
             ? t("hand.confirm.affectedCombos", "受影响的工具组合（{count}）：{combos}", {
@@ -554,8 +553,8 @@ export function ResourceTabView({
               })
             : "",
           source
-            ? t("hand.detail.skillNativeText", "源文件原地保留在原 Harness 目录，支持跨引擎挂给其他 Harness、自定义身份与项目组。可自由维护下方我的标签；点击「断开关联」只移除软链，100% 不删原文件。")
-            : t("hand.confirm.deleteSkillText", "删除后将从本地 Skill 库永久移除该条目及文件，引用它的工具组合与使用方将失效，确定继续吗？"),
+            ? t("hand.detail.skillNativeText", "源文件保留在原 AI 引擎目录，断开关联仅移除软链。")
+            : t("hand.confirm.deleteSkillText", "删除后不可恢复，已引用它的工具组合将标记缺失。"),
         ].filter(Boolean);
         onRequestConfirm({
           title: source
@@ -571,24 +570,17 @@ export function ResourceTabView({
       if (kind === "combination") {
         onRequestConfirm({
           title: t("hand.confirm.deleteComboTitle", "删除工具组合「{name}」？", { name }),
-          text: t("hand.confirm.deleteComboText", "删除后将移除该工具组合配置（不会删除其中引用的单个 Skill 或 MCP 原文件），已挂载此组合的身份或项目组将不再加载它，确定继续吗？"),
+          text: t("hand.confirm.deleteComboText", "不会删除其中的 Skill 和 MCP，仅移除组合定义。"),
           confirmLabel: t("hand.action.confirmDelete", "确认删除"),
           danger: true,
           onConfirm: () => executeDelete(id),
         });
         return;
       }
-      let usage: ConsumerUsage = { complete: false, users: [] };
-      try {
-        usage = await bridge.invoke<ConsumerUsage>("tooling.consumers.find", {
-          ref: { collection: "tool-manager.mcp", id },
-        });
-      } catch {
-        usage = { complete: false, users: [] };
-      }
-      const affectedCombos = combinations.filter((c) =>
-        c.items.some((it) => it.collection === "tool-manager.mcp" && it.id === id),
-      );
+      const usage: ConsumerUsage = await bridge
+        .invoke<ConsumerUsage>("tooling.consumers.find", { ref: { collection: "tool-manager.mcp", id } })
+        .catch(() => ({ complete: false, users: [] }));
+      const affectedCombos = findParentCombinations("mcp", id, combinations);
       const parts = [
         affectedCombos.length > 0
           ? t("hand.confirm.affectedCombos", "受影响的工具组合（{count}）：{combos}", {
@@ -604,8 +596,8 @@ export function ResourceTabView({
           : "",
         !usage.complete ? t("hand.detail.incompleteConsumers", "未能完整读取本地使用方，引用列表可能不完整。") : "",
         source
-          ? t("hand.detail.mcpNativeText", "配置由原 Harness 只读映射（敏感键已自动隔离进 Vault，原配置文件一字未改），可供其他引擎跨引擎选用。点击「断开关联」只移除受管映射与 Vault 副本，绝不改原文件。")
-          : t("hand.confirm.deleteMcpText", "删除后将移除该 MCP 配置、已签认执行目标及本机 Vault 中关联密钥，确定继续吗？"),
+          ? t("hand.detail.mcpNativeText", "配置由原 AI 引擎只读映射，断开关联绝不修改原文件。")
+          : t("hand.confirm.deleteMcpText", "删除后会同时吊销 Vault 中的加密凭据。"),
       ].filter(Boolean);
       onRequestConfirm({
         title: source
@@ -800,6 +792,7 @@ export function ResourceTabView({
             key={`create-skill:${createToken}`}
             allTags={allTags}
             existingIds={existingSkillIds}
+            combinations={combinations}
             exiting={createExiting}
             onBack={tier === "mobile" ? requestCancelCreate : undefined}
             onCancel={requestCancelCreate}
@@ -815,6 +808,7 @@ export function ResourceTabView({
             key={`create-mcp:${createToken}`}
             allTags={allTags}
             existingIds={existingMcpIds}
+            combinations={combinations}
             exiting={createExiting}
             onBack={tier === "mobile" ? requestCancelCreate : undefined}
             onCancel={requestCancelCreate}

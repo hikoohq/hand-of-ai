@@ -92,8 +92,10 @@ export function handErrorOverrides(): VortexErrorOverrides {
       const name = typeof e?.details?.name === "string" ? e.details.name.trim() : "";
       return name
         ? t("hand.err.skillSymlinkEscapeNamed", "Skill 导入失败，文件「{name}」链接到了 Skill 目录之外。请移除该快捷方式/软链接，或把真实文件放进目录后重试。", { name })
-        : t("hand.err.skillSymlinkEscape", "Skill 导入失败，目录中存在指向外部的快捷方式/软链接。请移除该软链接，或把真实文件放进目录后重试。");
+        : t("hand.err.skillSymlinkEscape", "Skill 导入失败，目录中存在指向外部的快捷方式/软链接。请移除该软链接，或把真实文件放进目录后重试。",);
     },
+    TOOL_DANGLING_COMBINATIONS: () =>
+      t("hand.err.danglingCombinations", "资源 ID 命中已有工具组合的缺失引用，请确认是否接管或更换资源 ID。"),
   };
 }
 
@@ -154,6 +156,7 @@ export function resourceKindLabel(kind: ResourceKind): string {
 export function consumerKindLabel(ref: string | undefined, fallback: string): string {
   if (ref?.startsWith("identity:")) return t("hand.consumer.identity", "身份");
   if (ref?.startsWith("member:")) return t("hand.consumer.member", "项目组席位");
+  if (ref?.startsWith("secretary:")) return t("hand.consumer.secretary", "秘书");
   return fallback;
 }
 

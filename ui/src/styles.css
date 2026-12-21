@@ -626,3 +626,8 @@ body {
   flex-wrap: wrap;
   gap: 8px;
 }
+
+.hand-dangling-alt-row {
+  display: block;
+  margin-top: 8px;
+}

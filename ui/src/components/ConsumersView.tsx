@@ -35,6 +35,7 @@ import {
   type ConsumerTarget,
   type ResourceSelection,
 } from "../hand-types.js";
+import { buildConsumerNavigatePayload, type ConsumerMountNavTarget } from "../resource-identity-model.js";
 import { t } from "../i18n.js";
 
 type ResolvedToolRow = ConsumerLayers["resolved"]["tools"][number];
@@ -103,63 +104,37 @@ export function ConsumersView({
   selectedRef.current = selectedRouteId;
 
   const navigateToMountTarget = useCallback(
-    (target?: { targetType?: "identity" | "group-member"; identityId?: string; groupId?: string; memberId?: string } | null) => {
+    (target?: ConsumerMountNavTarget | null) => {
       const isGroupTarget = target?.targetType === "group-member" || Boolean(target?.groupId);
-      if (isGroupTarget) {
-        if (!bridge || surface === "standalone") {
+      const isSecretaryTarget = target?.targetType === "secretary" || Boolean(target?.secretaryId);
+      const payload = buildConsumerNavigatePayload(target);
+      if (bridge) {
+        void bridge.invoke("shell.navigate", payload).catch((err) => {
+          if (!isGroupTarget && !isSecretaryTarget && surface === "standalone" && onJumpIdentities) {
+            onJumpIdentities();
+            return;
+          }
           toast.push({
-            id: "hand-consumers-standalone-group",
-            tone: "info",
-            text: t(
-              "hand.consumers.standaloneGroupHint",
-              "独立窗口暂不支持直跳项目组，请在 Hikoo 主应用的「项目组 → 成员」中配置挂载。",
-            ),
+            tone: surface === "standalone" ? "info" : "error",
+            text:
+              surface === "standalone" && isGroupTarget
+                ? t(
+                    "hand.consumers.standaloneGroupHint",
+                    "独立窗口暂不支持直跳项目组，请在 Hikoo 主应用的「项目组 → 成员」中配置挂载。",
+                  )
+                : errorText(err) || t("hand.consumers.navFailed", "跳转配置页失败，请手动前往对应页面配置挂载。"),
           });
-          return;
-        }
-        void bridge
-          .invoke("shell.navigate", {
-            pageId: "written-groups",
-            tab: "members",
-            ...(target?.groupId ? { workspaceId: target.groupId } : {}),
-            ...(target?.memberId ? { itemId: target.memberId } : {}),
-          })
-          .catch((err) => {
-            toast.push({
-              tone: "error",
-              text: errorText(err) || t("hand.consumers.navFailed", "跳转配置页失败，请手动前往对应页面配置挂载。"),
-            });
-          });
-        return;
-      }
-      if (surface === "standalone") {
-        if (onJumpIdentities) {
-          onJumpIdentities();
-          return;
-        }
-        toast.push({
-          tone: "info",
-          text: t("hand.consumers.navFailed", "跳转配置页失败，请手动前往对应页面配置挂载。"),
         });
         return;
       }
-      if (bridge) {
-        void bridge
-          .invoke("shell.navigate", {
-            pageId: "plugin-hikoo-path-of-ai",
-            ...(target?.identityId ? { itemId: target.identityId } : {}),
-          })
-          .catch((err) => {
-            if (onJumpIdentities) {
-              onJumpIdentities();
-              return;
-            }
-            toast.push({
-              tone: "error",
-              text: errorText(err) || t("hand.consumers.navFailed", "跳转配置页失败，请手动前往对应页面配置挂载。"),
-            });
-          });
+      if (!isGroupTarget && !isSecretaryTarget && onJumpIdentities) {
+        onJumpIdentities();
+        return;
       }
+      toast.push({
+        tone: "info",
+        text: t("hand.consumers.navFailed", "跳转配置页失败，请手动前往对应页面配置挂载。"),
+      });
     },
     [bridge, onJumpIdentities, surface, toast],
   );
@@ -786,22 +761,16 @@ export function ConsumersView({
                           ? t("hand.pill.hasIssues", "{count} 项问题", { count: issues.length })
                           : t("hand.pill.healthy", "无冲突")}
                       </StatusBadge>
-                      {surface === "standalone" && (layers.targetType === "group-member" || Boolean(layers.groupId)) ? (
-                        <span className="sp-meta" data-standalone-group-hint="">
-                          {t("hand.consumers.standaloneGroupHint", "独立窗口暂不支持直跳项目组，请在 Hikoo 主应用的「项目组 → 成员」中配置挂载。")}
-                        </span>
-                      ) : (
-                        <Button
-                          size="small"
-                          variant={layers.resolved.tools.length === 0 ? "primary" : "quiet"}
-                          data-action="consumer-goto-mount"
-                          onClick={() => navigateToMountTarget(layers)}
-                        >
-                          {layers.resolved.tools.length === 0
-                            ? t("hand.consumers.gotoMount", "去挂载 →")
-                            : t("hand.consumers.gotoConfig", "去配置挂载 →")}
-                        </Button>
-                      )}
+                      <Button
+                        size="small"
+                        variant={layers.resolved.tools.length === 0 ? "primary" : "quiet"}
+                        data-action="consumer-goto-mount"
+                        onClick={() => navigateToMountTarget(layers)}
+                      >
+                        {layers.resolved.tools.length === 0
+                          ? t("hand.consumers.gotoMount", "去挂载 →")
+                          : t("hand.consumers.gotoConfig", "去配置挂载 →")}
+                      </Button>
                     </div>
                   }
                 />
@@ -847,20 +816,14 @@ export function ConsumersView({
                         <p className="sp-meta" style={{ margin: 0 }}>
                           {t("hand.consumers.noResolved", "该使用方当前未解析出任何工具。")}
                         </p>
-                        {surface === "standalone" && (layers.targetType === "group-member" || Boolean(layers.groupId)) ? (
-                          <p className="sp-meta" style={{ margin: 0 }} data-standalone-group-hint="">
-                            {t("hand.consumers.standaloneGroupHint", "独立窗口暂不支持直跳项目组，请在 Hikoo 主应用的「项目组 → 成员」中配置挂载。")}
-                          </p>
-                        ) : (
-                          <Button
-                            size="small"
-                            variant="primary"
-                            data-action="consumer-empty-mount"
-                            onClick={() => navigateToMountTarget(layers)}
-                          >
-                            {t("hand.consumers.gotoMount", "去挂载 →")}
-                          </Button>
-                        )}
+                        <Button
+                          size="small"
+                          variant="primary"
+                          data-action="consumer-empty-mount"
+                          onClick={() => navigateToMountTarget(layers)}
+                        >
+                          {t("hand.consumers.gotoMount", "去挂载 →")}
+                        </Button>
                       </div>
                     )}
                   </ConfigSectionCard>

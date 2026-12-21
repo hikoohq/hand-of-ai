@@ -32,13 +32,23 @@ import {
   type ResourceKind,
   type SkillDetail,
 } from "../hand-types.js";
-import {
-  clearStaleAutoFilledSkillFields,
-  hasCommandWhitespace,
-  splitStdioCommandLine,
-} from "../hand-validation.js";
+import { clearStaleAutoFilledSkillFields } from "../hand-validation.js";
 import { t } from "../i18n.js";
-import { McpCwdField } from "./McpCwdField.js";
+import {
+  basenameOfInputPath,
+  buildComboFormPayload,
+  buildMcpFormPayload,
+  buildMcpFormValidationIssues,
+  buildSkillFormPayload,
+  buildSkillFormValidationIssues,
+  deriveCandidateResourceId,
+  findDanglingCombinationCollisions,
+  mergeSkillInspectDraft,
+  readDanglingCombinationsFromError,
+  suggestNonCollidingResourceId,
+} from "../resource-identity-model.js";
+import { DanglingCollisionDialog, type PendingDanglingCollision } from "./DanglingCollisionDialog.js";
+import { McpCwdField, McpStdioSplitBar } from "./McpCwdField.js";
 
 function FormLeadingBadge({ kind }: { kind: ResourceKind }) {
   const icon = kind === "skill" ? "#i-book" : kind === "mcp" ? "#i-plug" : "#i-layers";
@@ -69,6 +79,7 @@ export function SkillFormPane({
   existing,
   allTags,
   existingIds,
+  combinations,
   exiting = false,
   onBack,
   onCancel,
@@ -79,6 +90,7 @@ export function SkillFormPane({
   existing?: SkillDetail;
   allTags: string[];
   existingIds?: ReadonlySet<string>;
+  combinations?: readonly CombinationRecord[];
   exiting?: boolean;
   onBack?: () => void;
   onCancel: () => void;
@@ -116,6 +128,7 @@ export function SkillFormPane({
   const [submitAttempted, setSubmitAttempted] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [pendingCollision, setPendingCollision] = useState<PendingDanglingCollision | null>(null);
 
   const sourceOptions = useMemo(
     () => [
@@ -177,27 +190,12 @@ export function SkillFormPane({
         count: info.fileCount,
         bytes: info.totalBytes,
       });
-      const cur = draftRef.current;
-      const prevAuto = autoFilledRef.current;
-      const canFillName = !cur.name.trim() || (prevAuto.name !== "" && cur.name === prevAuto.name);
-      const canFillTarget = !cur.targetId.trim() || (prevAuto.targetId !== "" && cur.targetId === prevAuto.targetId);
-      const nextName = canFillName ? info.name : cur.name;
-      const nextTarget = canFillTarget ? info.targetId : cur.targetId;
-      const keptManual =
-        (!canFillName && cur.name.trim() !== info.name) ||
-        (!canFillTarget && cur.targetId.trim() !== info.targetId);
-      autoFilledRef.current = {
-        name: canFillName ? info.name : prevAuto.name,
-        targetId: canFillTarget ? info.targetId : prevAuto.targetId,
-      };
-      if (nextName !== cur.name || nextTarget !== cur.targetId) {
-        pageDraft.patchDraft({ name: nextName, targetId: nextTarget });
-      }
-      if (canFillTarget) {
-        setInspectTick((n) => n + 1);
-      }
+      const merged = mergeSkillInspectDraft(draftRef.current, autoFilledRef.current, info);
+      autoFilledRef.current = merged.nextAutoFilled;
+      if (Object.keys(merged.patch).length > 0) pageDraft.patchDraft(merged.patch);
+      if (merged.filledTarget) setInspectTick((n) => n + 1);
       setInspectNote(
-        keptManual
+        merged.keptManual
           ? `${note} · ${t("hand.form.inspectManualMismatch", "检测到新目录「{name}」（{targetId}），已保留你手动修改的名称或标识。", {
               name: info.name,
               targetId: info.targetId,
@@ -227,36 +225,26 @@ export function SkillFormPane({
 
   const validationIssues = useMemo<PageSaveValidationIssue[]>(() => {
     void locale;
-    const list: PageSaveValidationIssue[] = [];
-    if (!existing && sourceMode === "directory" && !dirPath.trim()) {
-      list.push({
-        fieldId: `${idPrefix}-path`,
-        label: t("hand.form.skillDir", "Skill 目录（含 SKILL.md）"),
-        message: t("hand.val.dirRequired", "请选择或输入本地 Skill 目录。"),
-      });
-    }
-    if ((existing || sourceMode === "content") && !name.trim()) {
-      list.push({
-        fieldId: `${idPrefix}-name`,
-        label: t("hand.form.name", "名称"),
-        message: t("hand.val.nameRequired", "请输入名称。"),
-      });
-    }
-    if (!skillIdCheck.valid) {
-      list.push({
-        fieldId: `${idPrefix}-target`,
-        label: t("hand.form.targetIdOpt", "工具标识（可选）"),
-        message: skillIdCheck.message,
-      });
-    }
-    if ((existing || sourceMode === "content") && !content.trim()) {
-      list.push({
-        fieldId: `${idPrefix}-content`,
-        label: t("hand.form.skillBody", "SKILL.md 正文内容"),
-        message: t("hand.val.contentRequired", "请输入 SKILL.md 正文内容。"),
-      });
-    }
-    return list;
+    return buildSkillFormValidationIssues({
+      idPrefix,
+      existing: Boolean(existing),
+      sourceMode,
+      dirPath,
+      name,
+      content,
+      idCheck: skillIdCheck,
+      labels: {
+        dir: t("hand.form.skillDir", "Skill 目录（含 SKILL.md）"),
+        name: t("hand.form.name", "名称"),
+        targetId: t("hand.form.targetIdOpt", "工具标识（可选）"),
+        content: t("hand.form.skillBody", "SKILL.md 正文内容"),
+      },
+      messages: {
+        dirRequired: t("hand.val.dirRequired", "请选择或输入本地 Skill 目录。"),
+        nameRequired: t("hand.val.nameRequired", "请输入名称。"),
+        contentRequired: t("hand.val.contentRequired", "请输入 SKILL.md 正文内容。"),
+      },
+    });
   }, [content, dirPath, existing, idPrefix, locale, name, skillIdCheck, sourceMode]);
 
   const skillDirError =
@@ -276,92 +264,82 @@ export function SkillFormPane({
     if (shellRef.current) shellRef.current.inert = Boolean(exiting);
   }, [exiting]);
 
-  const handleSubmit = async () => {
+  const handleSubmit = async (confirmedCombinationIds?: readonly string[]) => {
     if (!bridge || busy || exiting) return;
     setSubmitAttempted(true);
     setSubmitError(null);
     const trimmedName = name.trim();
     const trimmedDir = dirPath.trim();
-    const idCheck = validateHikooIdInput(targetId, {
-      required: false,
-      existingIds: existing ? undefined : existingIds,
-    });
-    if (!existing && sourceMode === "directory" && !trimmedDir) {
-      const msg = t("hand.val.dirRequired", "请选择或输入本地 Skill 目录。");
+    const fail = (msg: string, fieldId: string) => {
       setSubmitError(msg);
       toast.push({ tone: "error", text: msg });
-      focusFormField(`${idPrefix}-path`);
+      focusFormField(fieldId);
+    };
+    if (!existing && sourceMode === "directory" && !trimmedDir) {
+      fail(t("hand.val.dirRequired", "请选择或输入本地 Skill 目录。"), `${idPrefix}-path`);
       return;
     }
     if ((existing || sourceMode === "content") && !trimmedName) {
-      const msg = t("hand.val.nameRequired", "请输入名称。");
-      setSubmitError(msg);
-      toast.push({ tone: "error", text: msg });
-      focusFormField(`${idPrefix}-name`);
+      fail(t("hand.val.nameRequired", "请输入名称。"), `${idPrefix}-name`);
       return;
     }
+    const idCheck = validateHikooIdInput(targetId, { required: false, existingIds: existing ? undefined : existingIds });
     if (!idCheck.valid) {
-      setSubmitError(idCheck.message);
-      toast.push({ tone: "error", text: idCheck.message });
-      focusFormField(`${idPrefix}-target`);
+      fail(idCheck.message, `${idPrefix}-target`);
       return;
     }
     if ((existing || sourceMode === "content") && !content.trim()) {
-      const msg = t("hand.val.contentRequired", "请输入 SKILL.md 正文内容。");
-      setSubmitError(msg);
-      toast.push({ tone: "error", text: msg });
-      focusFormField(`${idPrefix}-content`);
+      fail(t("hand.val.contentRequired", "请输入 SKILL.md 正文内容。"), `${idPrefix}-content`);
       return;
     }
-    setBusy(true);
-    const sourceRect = shellRef.current?.getBoundingClientRect() ?? null;
-    try {
-      const trimmedTarget = targetId.trim();
-      if (existing) {
-        const rec = await bridge.invoke<{ id: string }>("ui.skills.save", {
-          id: existing.id,
-          create: false,
-          source: "content",
-          ...(trimmedName ? { name: trimmedName } : {}),
-          ...(trimmedTarget ? { targetId: trimmedTarget } : {}),
-          content,
-        });
-        onDirtyChange(false);
-        await onSaved({
-          id: rec.id,
-          title: trimmedName || existing.name,
-          meta: trimmedTarget || rec.id,
-          sourceRect,
+    const fallbackName = trimmedName || (sourceMode === "directory" ? basenameOfInputPath(trimmedDir) : "");
+    const candidateId = !existing ? deriveCandidateResourceId(targetId, fallbackName) : null;
+    if (!existing && !confirmedCombinationIds) {
+      const collisions = findDanglingCombinationCollisions("skill", candidateId, combinations, existingIds);
+      if (collisions.length > 0 && candidateId) {
+        setPendingCollision({
+          resourceId: candidateId,
+          combinations: collisions,
+          suggestedId: suggestNonCollidingResourceId(candidateId, existingIds, combinations, "skill"),
         });
         return;
       }
-      const payload =
-        sourceMode === "directory"
-          ? {
-              create: true,
-              source: "directory",
-              path: dirPath.trim(),
-              ...(trimmedName ? { name: trimmedName } : {}),
-              ...(trimmedTarget ? { targetId: trimmedTarget } : {}),
-              ...(userTags.length > 0 ? { userTags } : {}),
-            }
-          : {
-              create: true,
-              source: "content",
-              name: trimmedName,
-              ...(trimmedTarget ? { targetId: trimmedTarget } : {}),
-              ...(userTags.length > 0 ? { userTags } : {}),
-              content,
-            };
+    }
+    setBusy(true);
+    setPendingCollision(null);
+    const sourceRect = shellRef.current?.getBoundingClientRect() ?? null;
+    try {
+      const payload = buildSkillFormPayload({
+        existingId: existing?.id,
+        sourceMode,
+        dirPath: trimmedDir,
+        name: trimmedName,
+        targetId,
+        userTags,
+        content,
+        confirmedCombinationIds,
+      });
       const rec = await bridge.invoke<{ id: string }>("ui.skills.save", payload);
       onDirtyChange(false);
       await onSaved({
         id: rec.id,
-        title: trimmedName || rec.id,
-        meta: trimmedTarget || rec.id,
+        title: trimmedName || existing?.name || rec.id,
+        meta: targetId.trim() || rec.id,
         sourceRect,
       });
     } catch (err) {
+      const serverCollision = readDanglingCombinationsFromError(err);
+      if (!existing && serverCollision) {
+        const collidingId = serverCollision.id || candidateId || "";
+        setPendingCollision({
+          resourceId: collidingId,
+          combinations: serverCollision.combinations,
+          suggestedId: collidingId
+            ? suggestNonCollidingResourceId(collidingId, existingIds, combinations, "skill")
+            : undefined,
+        });
+        return;
+      }
       const msg = errorText(err);
       setSubmitError(msg);
       toast.push({ tone: "error", text: msg });
@@ -570,6 +548,16 @@ export function SkillFormPane({
         onReset={existing ? () => pageDraft.reset() : undefined}
         onSave={() => void handleSubmit()}
       />
+      <DanglingCollisionDialog
+        collision={pendingCollision}
+        busy={busy}
+        onCancel={() => setPendingCollision(null)}
+        onUseSuggested={(suggestedId) => {
+          setPendingCollision(null);
+          pageDraft.patchDraft({ targetId: suggestedId });
+        }}
+        onConfirm={(comboIds) => void handleSubmit(comboIds)}
+      />
     </div>
   );
 }
@@ -591,6 +579,7 @@ export function McpFormPane({
   existing,
   allTags,
   existingIds,
+  combinations,
   exiting = false,
   onBack,
   onCancel,
@@ -601,6 +590,7 @@ export function McpFormPane({
   existing?: McpDetail;
   allTags: string[];
   existingIds?: ReadonlySet<string>;
+  combinations?: readonly CombinationRecord[];
   exiting?: boolean;
   onBack?: () => void;
   onCancel: () => void;
@@ -643,6 +633,7 @@ export function McpFormPane({
   const [submitAttempted, setSubmitAttempted] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [pendingCollision, setPendingCollision] = useState<PendingDanglingCollision | null>(null);
 
   const transportOptions = useMemo(
     () => [
@@ -721,7 +712,6 @@ export function McpFormPane({
   };
 
   const mcpNameError = submitAttempted && !name.trim() ? t("hand.val.nameRequired", "请输入名称。") : undefined;
-  const mcpCommandHasWhitespace = transport === "stdio" && hasCommandWhitespace(command);
   const mcpCommandError =
     submitAttempted && transport === "stdio" && !command.trim()
       ? t("hand.val.commandRequired", "请输入可执行命令。")
@@ -751,134 +741,117 @@ export function McpFormPane({
 
   const validationIssues = useMemo<PageSaveValidationIssue[]>(() => {
     void locale;
-    const list: PageSaveValidationIssue[] = [];
-    if (!name.trim()) {
-      list.push({
-        fieldId: `${idPrefix}-name`,
-        label: t("hand.form.name", "名称"),
-        message: t("hand.val.nameRequired", "请输入名称。"),
-      });
-    }
-    if (!mcpIdCheck.valid) {
-      list.push({
-        fieldId: `${idPrefix}-target`,
-        label: t("hand.form.targetIdOpt", "工具标识（可选）"),
-        message: mcpIdCheck.message,
-      });
-    }
-    if (transport === "stdio" && !command.trim()) {
-      list.push({
-        fieldId: `${idPrefix}-cmd`,
-        label: t("hand.form.command", "可执行命令"),
-        message: t("hand.val.commandRequired", "请输入可执行命令。"),
-      });
-    }
-    if (transport !== "stdio" && mcpUrlRawError) {
-      list.push({
-        fieldId: `${idPrefix}-url`,
-        label: t("hand.form.url", "服务地址 URL"),
-        message: mcpUrlRawError,
-      });
-    }
-    if (mcpCredKeyError) {
-      list.push({
-        fieldId: transport === "stdio" ? `${idPrefix}-env` : `${idPrefix}-headers`,
-        label:
-          transport === "stdio"
-            ? t("hand.form.envKeys", "Vault 环境变量键名（每行一个）")
-            : t("hand.form.headerKeys", "需要 Vault 注入的请求头键名（每行一个）"),
-        message: mcpCredKeyError,
-      });
-    }
-    return list;
+    return buildMcpFormValidationIssues({
+      idPrefix,
+      name,
+      transport,
+      command,
+      idCheck: mcpIdCheck,
+      urlError: mcpUrlRawError,
+      credKeyError: mcpCredKeyError,
+      labels: {
+        name: t("hand.form.name", "名称"),
+        targetId: t("hand.form.targetIdOpt", "工具标识（可选）"),
+        command: t("hand.form.command", "可执行命令"),
+        url: t("hand.form.url", "服务地址 URL"),
+        envKeys: t("hand.form.envKeys", "Vault 环境变量键名（每行一个）"),
+        headerKeys: t("hand.form.headerKeys", "需要 Vault 注入的请求头键名（每行一个）"),
+      },
+      messages: {
+        nameRequired: t("hand.val.nameRequired", "请输入名称。"),
+        commandRequired: t("hand.val.commandRequired", "请输入可执行命令。"),
+      },
+    });
   }, [command, idPrefix, locale, mcpCredKeyError, mcpIdCheck, mcpUrlRawError, name, transport]);
 
   useEffect(() => {
     if (shellRef.current) shellRef.current.inert = Boolean(exiting);
   }, [exiting]);
 
-  const handleSubmit = async () => {
+  const handleSubmit = async (confirmedCombinationIds?: readonly string[]) => {
     if (!bridge || busy || exiting) return;
     setSubmitAttempted(true);
     setSubmitError(null);
     const trimmedName = name.trim();
-    if (!trimmedName) {
-      const msg = t("hand.val.nameRequired", "请输入名称。");
+    const fail = (msg: string, fieldId: string) => {
       setSubmitError(msg);
       toast.push({ tone: "error", text: msg });
-      focusFormField(`${idPrefix}-name`);
+      focusFormField(fieldId);
+    };
+    if (!trimmedName) {
+      fail(t("hand.val.nameRequired", "请输入名称。"), `${idPrefix}-name`);
       return;
     }
-    const idCheck = validateHikooIdInput(targetId, {
-      required: false,
-      existingIds: existing ? undefined : existingIds,
-    });
+    const idCheck = validateHikooIdInput(targetId, { required: false, existingIds: existing ? undefined : existingIds });
     if (!idCheck.valid) {
-      setSubmitError(idCheck.message);
-      toast.push({ tone: "error", text: idCheck.message });
-      focusFormField(`${idPrefix}-target`);
+      fail(idCheck.message, `${idPrefix}-target`);
       return;
     }
     if (transport === "stdio" && !command.trim()) {
-      const msg = t("hand.val.commandRequired", "请输入可执行命令。");
-      setSubmitError(msg);
-      toast.push({ tone: "error", text: msg });
-      focusFormField(`${idPrefix}-cmd`);
+      fail(t("hand.val.commandRequired", "请输入可执行命令。"), `${idPrefix}-cmd`);
       return;
     }
     if (transport !== "stdio" && mcpUrlRawError) {
-      setSubmitError(mcpUrlRawError);
-      toast.push({ tone: "error", text: mcpUrlRawError });
-      focusFormField(`${idPrefix}-url`);
+      fail(mcpUrlRawError, `${idPrefix}-url`);
       return;
     }
     if (mcpCredKeyError) {
-      setSubmitError(mcpCredKeyError);
-      toast.push({ tone: "error", text: mcpCredKeyError });
-      focusFormField(transport === "stdio" ? `${idPrefix}-env` : `${idPrefix}-headers`);
+      fail(mcpCredKeyError, transport === "stdio" ? `${idPrefix}-env` : `${idPrefix}-headers`);
       return;
     }
+    const candidateId = !existing ? deriveCandidateResourceId(targetId, trimmedName) : null;
+    if (!existing && !confirmedCombinationIds) {
+      const collisions = findDanglingCombinationCollisions("mcp", candidateId, combinations, existingIds);
+      if (collisions.length > 0 && candidateId) {
+        setPendingCollision({
+          resourceId: candidateId,
+          combinations: collisions,
+          suggestedId: suggestNonCollidingResourceId(candidateId, existingIds, combinations, "mcp"),
+        });
+        return;
+      }
+    }
     setBusy(true);
+    setPendingCollision(null);
     const sourceRect = shellRef.current?.getBoundingClientRect() ?? null;
     try {
-      const trimmedTarget = targetId.trim();
-      const payload: Record<string, unknown> = {
-        ...(existing ? { id: existing.id } : {}),
+      const payload = buildMcpFormPayload({
+        existingId: existing?.id,
         name: trimmedName,
-        ...(trimmedTarget ? { targetId: trimmedTarget } : {}),
-        ...(!existing && userTags.length > 0 ? { userTags } : {}),
+        targetId,
+        userTags,
         transport,
-      };
-      let declaredKeys: string[];
-      if (transport === "stdio") {
-        payload.command = command.trim();
-        payload.args = argsText.split(/\r?\n/).filter((line) => line.length > 0);
-        const trimmedCwd = cwd.trim();
-        if (trimmedCwd) payload.cwd = trimmedCwd;
-        declaredKeys = credentialKeys(envText);
-        payload.env = declaredKeys;
-      } else {
-        payload.url = url.trim();
-        declaredKeys = credentialKeys(headersText);
-        payload.headers = declaredKeys;
-      }
-      const secretValues: Record<string, string> = {};
-      for (const key of declaredKeys) {
-        const value = secretDraftsRef.current[key];
-        if (value?.trim()) secretValues[key] = value;
-      }
-      if (Object.keys(secretValues).length > 0) payload.secretValues = secretValues;
-
+        command,
+        cwd,
+        argsText,
+        envText,
+        url,
+        headersText,
+        secretDrafts: secretDraftsRef.current,
+        confirmedCombinationIds,
+      });
       const rec = await bridge.invoke<{ id: string }>("ui.mcp.save", payload);
       clearSecrets();
       onDirtyChange(false);
       await onSaved({
         id: rec.id,
         title: trimmedName || rec.id,
-        meta: `${transport.toUpperCase()} · ${trimmedTarget || rec.id}`,
+        meta: `${transport.toUpperCase()} · ${targetId.trim() || rec.id}`,
         sourceRect,
       });
     } catch (err) {
+      const serverCollision = readDanglingCombinationsFromError(err);
+      if (!existing && serverCollision) {
+        const collidingId = serverCollision.id || candidateId || "";
+        setPendingCollision({
+          resourceId: collidingId,
+          combinations: serverCollision.combinations,
+          suggestedId: collidingId
+            ? suggestNonCollidingResourceId(collidingId, existingIds, combinations, "mcp")
+            : undefined,
+        });
+        return;
+      }
       const msg = errorText(err);
       setSubmitError(msg);
       toast.push({ tone: "error", text: msg });
@@ -1013,33 +986,11 @@ export function McpFormPane({
                       placeholder={t("hand.form.commandPh", "例如：npx、uvx 或 node")}
                       onChange={(e) => pageDraft.patchDraft({ command: e.target.value })}
                     />
-                    {mcpCommandHasWhitespace && (() => {
-                      const split = splitStdioCommandLine(command, argsText);
-                      return (
-                        <div className="hand-cmd-split-bar" role="status">
-                          <span>
-                            {split
-                              ? t(
-                                  "hand.form.commandWhitespaceHint",
-                                  "可执行命令包含空格，请仅填程序名（如 npx、uvx），参数请放入下方「启动参数」栏。",
-                                )
-                              : t(
-                                  "hand.form.commandSplitManualHint",
-                                  "命令行含引号或反斜杠，无法自动拆分，请将程序名与各启动参数手动分行填入下方「启动参数」栏。",
-                                )}
-                          </span>
-                          {split && (
-                            <Button
-                              size="small"
-                              variant="primary"
-                              onClick={() => pageDraft.patchDraft({ command: split.command, argsText: split.argsText })}
-                            >
-                              {t("hand.form.splitCommandArgs", "一键拆分参数到启动参数栏")}
-                            </Button>
-                          )}
-                        </div>
-                      );
-                    })()}
+                    <McpStdioSplitBar
+                      command={command}
+                      argsText={argsText}
+                      onSplit={(next) => pageDraft.patchDraft(next)}
+                    />
                   </Field>
                   <McpCwdField
                     id={`${idPrefix}-cwd`}
@@ -1219,6 +1170,16 @@ export function McpFormPane({
         }
         onSave={() => void handleSubmit()}
       />
+      <DanglingCollisionDialog
+        collision={pendingCollision}
+        busy={busy}
+        onCancel={() => setPendingCollision(null)}
+        onUseSuggested={(suggestedId) => {
+          setPendingCollision(null);
+          pageDraft.patchDraft({ targetId: suggestedId });
+        }}
+        onConfirm={(comboIds) => void handleSubmit(comboIds)}
+      />
     </div>
   );
 }
@@ -1384,29 +1345,13 @@ export function CombinationFormPane({
     setBusy(true);
     const sourceRect = shellRef.current?.getBoundingClientRect() ?? null;
     try {
-      const existingVersions = new Map(
-        (existing?.items ?? [])
-          .filter((item) => item.version)
-          .map((item) => [`${item.collection}|${item.id}`, item.version!]),
-      );
-      const items = chosen.map((raw) => {
-        const [collection, id] = raw.split("|");
-        const version = existingVersions.get(raw);
-        return version ? { collection, id, version } : { collection, id };
-      });
-      const trimmedDesc = description.trim();
-      const rec = await bridge.invoke<{ id: string }>("ui.combinations.save", {
-        ...(existing ? { id: existing.id, expectedRevision: existing.revision } : {}),
-        name: trimmedName,
-        ...(trimmedDesc ? { description: trimmedDesc } : {}),
-        ...(!existing && userTags.length > 0 ? { userTags } : {}),
-        items,
-      });
+      const { payload, itemCount } = buildComboFormPayload({ existing, name: trimmedName, description, userTags, chosen });
+      const rec = await bridge.invoke<{ id: string }>("ui.combinations.save", payload);
       onDirtyChange(false);
       await onSaved({
         id: rec.id,
         title: trimmedName || rec.id,
-        meta: t("hand.card.toolsCount", "{count} 项工具", { count: items.length }),
+        meta: t("hand.card.toolsCount", "{count} 项工具", { count: itemCount }),
         sourceRect,
       });
     } catch (err) {

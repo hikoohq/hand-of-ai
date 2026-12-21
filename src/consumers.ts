@@ -122,7 +122,7 @@ export class ConsumersDirectory {
         }
         const group = await readGroup(workspace.rootPath);
         if (!group) continue;
-        const archived = resolveWorkspaceArchived(declared, group.lifecycle);
+        const archived = resolveWorkspaceArchived(declared, typeof group.lifecycle === "string" ? group.lifecycle : undefined);
         const location = { groupId: workspace.id, groupName: group.name, ...(archived && { archived: true }) };
         for (const member of group.members.filter(member => member.disabled !== true)) {
           const name = member.overrideName?.trim() || member.name;

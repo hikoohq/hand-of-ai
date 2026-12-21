@@ -45,11 +45,24 @@ import {
   type ResourceSelection,
   type SkillDetail,
 } from "../hand-types.js";
-import { hasCommandWhitespace, splitStdioCommandLine } from "../hand-validation.js";
 import { t } from "../i18n.js";
+import {
+  buildMcpDraftBindings,
+  buildMcpUpdatePayload,
+  copyTextToClipboard,
+  countMissingMcpSecrets,
+  findParentCombinations,
+  reconcileMcpDraftAfterSave,
+  sameMcpConn,
+  sameMcpSecrets,
+  sameSkillBasic,
+  validateUserTagsReason,
+  type McpPageDraft,
+  type SkillPageDraft,
+} from "../resource-identity-model.js";
 import { ComboItemPreviewCard, type ComboPreviewEntry } from "./ComboItemPreview.js";
-import { McpCwdField } from "./McpCwdField.js";
-import { McpSecretsPanel, type ScopedBindingRow } from "./McpSecretsPanel.js";
+import { McpCwdField, McpStdioSplitBar } from "./McpCwdField.js";
+import { McpSecretsPanel } from "./McpSecretsPanel.js";
 
 export type LoadedResourceDetail =
   | { kind: "skill"; data: SkillDetail; usage: ConsumerUsage }
@@ -71,43 +84,20 @@ function KindLeadingBadge({ kind }: { kind: ResourceKind }) {
   );
 }
 
-async function copyTextToClipboard(text: string): Promise<boolean> {
-  if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
-    try {
-      await navigator.clipboard.writeText(text);
-      return true;
-    } catch {
-      // Fall through to legacy textarea fallback for restricted contexts.
-    }
-  }
-  if (typeof document === "undefined" || !document.body) return false;
-  const textarea = document.createElement("textarea");
-  textarea.value = text;
-  textarea.setAttribute("readonly", "");
-  textarea.style.position = "fixed";
-  textarea.style.opacity = "0";
-  textarea.style.pointerEvents = "none";
-  document.body.appendChild(textarea);
-  textarea.select();
-  try {
-    return document.execCommand("copy");
-  } catch {
-    return false;
-  } finally {
-    document.body.removeChild(textarea);
-  }
-}
-
 function TargetIdCopyValue({
   targetId,
   engineName,
   copied,
   onCopy,
+  dataAction = "copy-skill-id",
+  buttonLabel,
 }: {
   targetId: string;
   engineName?: string;
   copied: boolean;
   onCopy: (text: string) => void;
+  dataAction?: string;
+  buttonLabel?: string;
 }) {
   const displayName = engineName?.trim();
   return (
@@ -122,7 +112,7 @@ function TargetIdCopyValue({
           targetId
         )}
       </span>
-      <CopyTargetIdButton value={targetId} copied={copied} onCopy={onCopy} />
+      <CopyTargetIdButton value={targetId} copied={copied} onCopy={onCopy} dataAction={dataAction} buttonLabel={buttonLabel} />
     </span>
   );
 }
@@ -131,22 +121,27 @@ function CopyTargetIdButton({
   value,
   copied,
   onCopy,
+  dataAction = "copy-skill-id",
+  buttonLabel,
 }: {
   value: string;
   copied: boolean;
   onCopy: (text: string) => void;
+  dataAction?: string;
+  buttonLabel?: string;
 }) {
-  const label = copied ? t("hand.secrets.copied", "已复制") : t("hand.action.copyId", "复制标识");
+  const idleLabel = buttonLabel ?? t("hand.action.copyId", "复制标识");
+  const label = copied ? t("hand.secrets.copied", "已复制") : idleLabel;
   return (
     <Button
       size="small"
       variant="quiet"
       className="hand-copy-id-btn"
-      data-action="copy-skill-id"
+      data-action={dataAction}
       data-copied={copied ? "true" : undefined}
       disabled={!value}
       aria-label={label}
-      title={value ? `${t("hand.action.copyId", "复制标识")}: ${value}` : t("hand.action.copyId", "复制标识")}
+      title={value ? `${idleLabel}: ${value}` : idleLabel}
       onClick={() => onCopy(value)}
     >
       {copied ? (
@@ -165,12 +160,9 @@ function CopyTargetIdButton({
 }
 
 function validateUserTagsDraft(tags: readonly string[]): string | null {
-  if (tags.length > 32) {
-    return t("hand.val.tagsOverLimit", "最多保存 32 个标签，请先移除多余项。");
-  }
-  if (tags.some((tag) => tag.length > 40)) {
-    return t("hand.val.tagsTooLong", "存在超过 40 字的标签，请先移除后再保存。");
-  }
+  const reason = validateUserTagsReason(tags);
+  if (reason === "over_limit") return t("hand.val.tagsOverLimit", "最多保存 32 个标签，请先移除多余项。");
+  if (reason === "too_long") return t("hand.val.tagsTooLong", "存在超过 40 字的标签，请先移除后再保存。");
   return null;
 }
 
@@ -314,13 +306,6 @@ type SkillSubTab = "basic" | "tagsSource" | "refs";
 type McpSubTab = "conn" | "secrets" | "tagsSource" | "refs";
 type ComboSubTab = "basic" | "tagsRefs";
 
-interface SkillPageDraft {
-  name: string;
-  targetId: string;
-  content: string;
-  userTags: string[];
-}
-
 function SkillDetailView(props: ResourceDetailProps & { data: SkillDetail; usage: ConsumerUsage }) {
   const {
     data, usage, justCreated, skills, combinations, allTags,
@@ -333,7 +318,7 @@ function SkillDetailView(props: ResourceDetailProps & { data: SkillDetail; usage
   const [subTab, setSubTab] = useState<SkillSubTab>("basic");
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
-  const [copiedTargetId, setCopiedTargetId] = useState(false);
+  const [copiedKey, setCopiedKey] = useState<"target" | "resource" | null>(null);
   const copiedTimerRef = useRef<number | null>(null);
   const readOnly = Boolean(data.harnessSource);
 
@@ -343,12 +328,7 @@ function SkillDetailView(props: ResourceDetailProps & { data: SkillDetail; usage
   const serverTags = useMemo(() => readItemUserTags(summary ?? data), [data, summary]);
 
   const serverDraft = useMemo<SkillPageDraft>(
-    () => ({
-      name: data.name,
-      targetId: data.targetId,
-      content: data.content,
-      userTags: [...serverTags],
-    }),
+    () => ({ name: data.name, targetId: data.targetId, content: data.content, userTags: [...serverTags] }),
     [data.content, data.name, data.targetId, serverTags],
   );
   const pageDraft = usePageDraftState(serverDraft, {
@@ -356,74 +336,41 @@ function SkillDetailView(props: ResourceDetailProps & { data: SkillDetail; usage
     isEqual: (a, b) =>
       readOnly
         ? deepEqualSlice(a.userTags, b.userTags)
-        : a.name === b.name &&
-          a.targetId === b.targetId &&
-          a.content === b.content &&
-          deepEqualSlice(a.userTags, b.userTags),
+        : sameSkillBasic(a, b) && deepEqualSlice(a.userTags, b.userTags),
   });
 
-  const basicDirty =
-    !readOnly &&
-    (pageDraft.draft.name !== pageDraft.baseline.name ||
-      pageDraft.draft.targetId !== pageDraft.baseline.targetId ||
-      pageDraft.draft.content !== pageDraft.baseline.content);
+  const basicDirty = !readOnly && !sameSkillBasic(pageDraft.draft, pageDraft.baseline);
   const tagsDirty = !deepEqualSlice(pageDraft.draft.userTags, pageDraft.baseline.userTags);
   const dirty = pageDraft.dirty;
 
+  useEffect(() => { setSaveError(null); }, [data.id, pageDraft.changeToken]);
   useEffect(() => {
-    setSaveError(null);
-  }, [data.id, pageDraft.changeToken]);
-
-  useEffect(() => {
-    setCopiedTargetId(false);
+    setCopiedKey(null);
     if (copiedTimerRef.current !== null) {
       window.clearTimeout(copiedTimerRef.current);
       copiedTimerRef.current = null;
     }
   }, [data.id]);
+  useEffect(() => () => { if (copiedTimerRef.current !== null) window.clearTimeout(copiedTimerRef.current); }, []);
 
-  useEffect(
-    () => () => {
-      if (copiedTimerRef.current !== null) {
-        window.clearTimeout(copiedTimerRef.current);
-        copiedTimerRef.current = null;
-      }
-    },
-    [],
-  );
-
-  const handleCopyTargetId = async (rawValue: string) => {
+  const handleCopyId = async (rawValue: string, kind: "target" | "resource") => {
     const value = rawValue.trim();
     if (!value) return;
     const ok = await copyTextToClipboard(value);
     if (ok) {
-      setCopiedTargetId(true);
+      setCopiedKey(kind);
       if (copiedTimerRef.current !== null) window.clearTimeout(copiedTimerRef.current);
-      copiedTimerRef.current = window.setTimeout(() => {
-        copiedTimerRef.current = null;
-        setCopiedTargetId(false);
-      }, 1800);
-      toast.push({
-        tone: "ok",
-        text: t("hand.status.copiedId", "已复制标识 {id}", { id: value }),
-      });
+      copiedTimerRef.current = window.setTimeout(() => { copiedTimerRef.current = null; setCopiedKey(null); }, 1800);
+      toast.push({ tone: "ok", text: t("hand.status.copiedId", "已复制标识 {id}", { id: value }) });
     } else {
-      toast.push({
-        tone: "warn",
-        text: t("hand.status.copyIdFail", "未能写入剪贴板，请手动复制标识：{id}", { id: value }),
-      });
+      toast.push({ tone: "warn", text: t("hand.status.copyIdFail", "未能写入剪贴板，请手动复制标识：{id}", { id: value }) });
     }
   };
 
-  useEffect(() => {
-    onDirtyChange?.(dirty);
-  }, [dirty, onDirtyChange]);
-
+  useEffect(() => { onDirtyChange?.(dirty); }, [dirty, onDirtyChange]);
   useEffect(() => () => onDirtyChange?.(false), [onDirtyChange]);
 
-  const parentCombos = combinations.filter((c) =>
-    c.items.some((it) => it.collection === "tool-manager.skills" && it.id === data.id),
-  );
+  const parentCombos = findParentCombinations("skill", data.id, combinations);
   const subtitleParts = [
     data.targetId,
     data.entryFile,
@@ -601,10 +548,23 @@ function SkillDetailView(props: ResourceDetailProps & { data: SkillDetail; usage
                 <Notice
                   tone="info"
                   title={t("hand.detail.skillNativeTitle", "来自 {name} · 软链关联", { name: data.harnessSource!.displayName })}
-                  text={t("hand.detail.skillNativeText", "源文件原地保留在原 Harness 目录，支持跨引擎挂给其他 Harness、自定义身份与项目组。可自由维护「标签与来源」中的我的标签；点击「断开关联」只移除软链，100% 不删原文件。")}
+                  text={t("hand.detail.skillNativeText", "源文件原地保留在原 AI 引擎目录，支持跨引擎挂给其他 AI 引擎、自定义身份与项目组。可自由维护下方我的标签；点击「断开关联」只移除软链，100% 不删原文件。")}
                 />
                 <PropList
                   items={[
+                    {
+                      label: t("hand.detail.propResourceId", "资源 ID"),
+                      value: (
+                        <TargetIdCopyValue
+                          targetId={data.id}
+                          copied={copiedKey === "resource"}
+                          dataAction="copy-skill-resource-id"
+                          buttonLabel={t("hand.action.copyResourceId", "复制资源 ID")}
+                          onCopy={(val) => void handleCopyId(val, "resource")}
+                        />
+                      ),
+                      mono: true,
+                    },
                     {
                       label: t("hand.detail.propTargetId", "目标标识"),
                       labelExtra: <AiContextIndicator tooltip={t("hand.aiTip.skillTargetId", "该标识作为 Skill 名称与调用入口提供给 AI")} />,
@@ -612,8 +572,8 @@ function SkillDetailView(props: ResourceDetailProps & { data: SkillDetail; usage
                         <TargetIdCopyValue
                           targetId={data.targetId}
                           engineName={data.harnessSource?.displayName}
-                          copied={copiedTargetId}
-                          onCopy={(val) => void handleCopyTargetId(val)}
+                          copied={copiedKey === "target"}
+                          onCopy={(val) => void handleCopyId(val, "target")}
                         />
                       ),
                       mono: true,
@@ -647,6 +607,23 @@ function SkillDetailView(props: ResourceDetailProps & { data: SkillDetail; usage
               dirty={basicDirty}
             >
               <div className="sp-form">
+                <PropList
+                  items={[
+                    {
+                      label: t("hand.detail.propResourceId", "资源 ID"),
+                      value: (
+                        <TargetIdCopyValue
+                          targetId={data.id}
+                          copied={copiedKey === "resource"}
+                          dataAction="copy-skill-resource-id"
+                          buttonLabel={t("hand.action.copyResourceId", "复制资源 ID")}
+                          onCopy={(val) => void handleCopyId(val, "resource")}
+                        />
+                      ),
+                      mono: true,
+                    },
+                  ]}
+                />
                 <div className="sp-form-row">
                   <Field
                     label={t("hand.form.name", "名称")}
@@ -680,8 +657,8 @@ function SkillDetailView(props: ResourceDetailProps & { data: SkillDetail; usage
                     />
                     <CopyTargetIdButton
                       value={pageDraft.draft.targetId.trim() || data.targetId}
-                      copied={copiedTargetId}
-                      onCopy={(val) => void handleCopyTargetId(val)}
+                      copied={copiedKey === "target"}
+                      onCopy={(val) => void handleCopyId(val, "target")}
                     />
                   </div>
                 </div>
@@ -725,14 +702,27 @@ function SkillDetailView(props: ResourceDetailProps & { data: SkillDetail; usage
             <PropList
               items={[
                 {
+                  label: t("hand.detail.propResourceId", "资源 ID"),
+                  value: (
+                    <TargetIdCopyValue
+                      targetId={data.id}
+                      copied={copiedKey === "resource"}
+                      dataAction="copy-skill-resource-id"
+                      buttonLabel={t("hand.action.copyResourceId", "复制资源 ID")}
+                      onCopy={(val) => void handleCopyId(val, "resource")}
+                    />
+                  ),
+                  mono: true,
+                },
+                {
                   label: t("hand.detail.propTargetId", "目标标识"),
                   labelExtra: <AiContextIndicator tooltip={t("hand.aiTip.skillTargetId", "该标识作为 Skill 名称与调用入口提供给 AI")} />,
                   value: (
                     <TargetIdCopyValue
                       targetId={data.targetId}
                       engineName={data.harnessSource?.displayName}
-                      copied={copiedTargetId}
-                      onCopy={(val) => void handleCopyTargetId(val)}
+                      copied={copiedKey === "target"}
+                      onCopy={(val) => void handleCopyId(val, "target")}
                     />
                   ),
                   mono: true,
@@ -771,42 +761,6 @@ function SkillDetailView(props: ResourceDetailProps & { data: SkillDetail; usage
   );
 }
 
-interface McpPageDraft {
-  name: string;
-  targetId: string;
-  transport: "stdio" | "http" | "sse";
-  command: string;
-  cwd: string;
-  argsText: string;
-  envText: string;
-  url: string;
-  headersText: string;
-  userTags: string[];
-  secretDrafts: Record<string, string>;
-  clearSecretKeys: string[];
-}
-
-function sameMcpConn(a: McpPageDraft, b: McpPageDraft): boolean {
-  return (
-    a.name === b.name &&
-    a.targetId === b.targetId &&
-    a.transport === b.transport &&
-    a.command === b.command &&
-    a.cwd === b.cwd &&
-    a.argsText === b.argsText &&
-    a.envText === b.envText &&
-    a.url === b.url &&
-    a.headersText === b.headersText
-  );
-}
-
-function sameMcpSecrets(a: McpPageDraft, b: McpPageDraft): boolean {
-  return (
-    deepEqualSlice(a.secretDrafts, b.secretDrafts) &&
-    deepEqualSlice([...a.clearSecretKeys].sort(), [...b.clearSecretKeys].sort())
-  );
-}
-
 function McpDetailView(props: ResourceDetailProps & { data: McpDetail; usage: ConsumerUsage }) {
   const {
     data, usage, active, justCreated, mcp, combinations, allTags,
@@ -821,6 +775,8 @@ function McpDetailView(props: ResourceDetailProps & { data: McpDetail; usage: Co
   const [subTab, setSubTab] = useState<McpSubTab>("conn");
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
+  const [copiedKey, setCopiedKey] = useState<"target" | "resource" | null>(null);
+  const copiedTimerRef = useRef<number | null>(null);
   const readOnly = Boolean(data.harnessSource);
 
   const summary = mcp.find((m) => m.id === data.id);
@@ -860,15 +816,28 @@ function McpDetailView(props: ResourceDetailProps & { data: McpDetail; usage: Co
   const entityIdRef = useRef(data.id);
   entityIdRef.current = data.id;
 
+  useEffect(() => { setSaveError(null); }, [data.id, pageDraft.changeToken]);
   useEffect(() => {
-    setSaveError(null);
-  }, [data.id, pageDraft.changeToken]);
-
-  useEffect(() => {
-    onDirtyChange?.(dirty);
-  }, [dirty, onDirtyChange]);
-
+    setCopiedKey(null);
+    if (copiedTimerRef.current !== null) { window.clearTimeout(copiedTimerRef.current); copiedTimerRef.current = null; }
+  }, [data.id]);
+  useEffect(() => () => { if (copiedTimerRef.current !== null) window.clearTimeout(copiedTimerRef.current); }, []);
+  useEffect(() => { onDirtyChange?.(dirty); }, [dirty, onDirtyChange]);
   useEffect(() => () => onDirtyChange?.(false), [onDirtyChange]);
+
+  const handleCopyId = async (rawValue: string, kind: "target" | "resource") => {
+    const value = rawValue.trim();
+    if (!value) return;
+    const ok = await copyTextToClipboard(value);
+    if (ok) {
+      setCopiedKey(kind);
+      if (copiedTimerRef.current !== null) window.clearTimeout(copiedTimerRef.current);
+      copiedTimerRef.current = window.setTimeout(() => { copiedTimerRef.current = null; setCopiedKey(null); }, 1800);
+      toast.push({ tone: "ok", text: t("hand.status.copiedId", "已复制标识 {id}", { id: value }) });
+    } else {
+      toast.push({ tone: "warn", text: t("hand.status.copyIdFail", "未能写入剪贴板，请手动复制标识：{id}", { id: value }) });
+    }
+  };
 
   const transportOptions = useMemo(
     () => [
@@ -879,43 +848,16 @@ function McpDetailView(props: ResourceDetailProps & { data: McpDetail; usage: Co
     [locale],
   );
 
-  const draftBindings = useMemo<ScopedBindingRow[]>(() => {
-    const existingRows: ScopedBindingRow[] = [
-      ...data.env.map((r) => ({ ...r, scopeKind: "env" as const })),
-      ...data.headers.map((r) => ({ ...r, scopeKind: "header" as const })),
-    ];
-    if (readOnly) return existingRows;
-    const scopeKind: "env" | "header" = pageDraft.draft.transport === "stdio" ? "env" : "header";
-    const rawKeysText = scopeKind === "env" ? pageDraft.draft.envText : pageDraft.draft.headersText;
-    let parsedKeys: string[];
-    try {
-      parsedKeys = credentialKeys(rawKeysText);
-    } catch {
-      return existingRows;
-    }
-    const existingByKey = new Map(
-      existingRows.filter((r) => r.scopeKind === scopeKind).map((r) => [r.key, r]),
-    );
-    const publicRows = existingRows.filter((r) => r.scopeKind === scopeKind && r.secret === false);
-    const secretRows: ScopedBindingRow[] = parsedKeys.map((key) => {
-      const matched = existingByKey.get(key);
-      if (matched && matched.secret !== false) return matched;
-      return { key, scopeKind, secret: true, configured: false, hint: "" };
-    });
-    return [...publicRows, ...secretRows];
-  }, [data.env, data.headers, pageDraft.draft.envText, pageDraft.draft.headersText, pageDraft.draft.transport, readOnly]);
-
-  const parentCombos = combinations.filter((c) =>
-    c.items.some((it) => it.collection === "tool-manager.mcp" && it.id === data.id),
+  const draftBindings = useMemo(
+    () => buildMcpDraftBindings(data.env, data.headers, pageDraft.draft, readOnly),
+    [data.env, data.headers, pageDraft.draft.envText, pageDraft.draft.headersText, pageDraft.draft.transport, readOnly],
   );
-  const missingSecretCount = useMemo(() => {
-    const clearSet = new Set(pageDraft.draft.clearSecretKeys);
-    return draftBindings.filter(
-      (r) =>
-        r.secret !== false &&
-        (clearSet.has(r.key) || (!r.configured && !pageDraft.draft.secretDrafts[r.key]?.trim())),
-    ).length;
-  }, [draftBindings, pageDraft.draft.clearSecretKeys, pageDraft.draft.secretDrafts]);
+
+  const parentCombos = findParentCombinations("mcp", data.id, combinations);
+  const missingSecretCount = useMemo(
+    () => countMissingMcpSecrets(draftBindings, pageDraft.draft.secretDrafts, pageDraft.draft.clearSecretKeys),
+    [draftBindings, pageDraft.draft.clearSecretKeys, pageDraft.draft.secretDrafts],
+  );
   const entryStr =
     data.transport === "stdio" ? [data.command, ...(data.args ?? [])].filter(Boolean).join(" ") : (data.url ?? "");
   const subtitleParts = [
@@ -1063,55 +1005,12 @@ function McpDetailView(props: ResourceDetailProps & { data: McpDetail; usage: Co
       return;
     }
 
-    const transportChanged = snap.transport !== base.transport;
     setSaving(true);
     try {
-      const trimmedTarget = snap.targetId.trim();
-      const payload: Record<string, unknown> = {
-        id: entityId,
-        name: trimmedName,
-        ...(trimmedTarget ? { targetId: trimmedTarget } : {}),
-        transport: snap.transport,
-        userTags: [...snap.userTags],
-      };
-      let sentEnv = false;
-      let sentHeaders = false;
-      if (snap.transport === "stdio") {
-        payload.command = snap.command.trim();
-        payload.args =
-          !transportChanged && snap.argsText === base.argsText
-            ? [...(data.args ?? [])]
-            : snap.argsText.split(/\r?\n/).filter((line) => line.length > 0);
-        const trimmedCwd = snap.cwd.trim();
-        if (trimmedCwd) payload.cwd = trimmedCwd;
-        if (transportChanged || JSON.stringify(declaredKeys) !== JSON.stringify(credentialKeys(base.envText))) {
-          payload.env = declaredKeys;
-          sentEnv = true;
-        }
-      } else {
-        payload.url = snap.url.trim();
-        if (transportChanged || JSON.stringify(declaredKeys) !== JSON.stringify(credentialKeys(base.headersText))) {
-          payload.headers = declaredKeys;
-          sentHeaders = true;
-        }
-      }
-
-      const declaredSet = new Set(declaredKeys);
-      const secretValues: Record<string, string> = {};
-      for (const [key, value] of Object.entries(snap.secretDrafts)) {
-        if (declaredSet.has(key) && value.trim()) {
-          secretValues[key] = value;
-        }
-      }
-      const clearSecretKeys = snap.clearSecretKeys.filter(
-        (key) => declaredSet.has(key) && !Object.hasOwn(secretValues, key),
-      );
-      if (Object.keys(secretValues).length > 0) payload.secretValues = secretValues;
-      if (clearSecretKeys.length > 0) payload.clearSecretKeys = clearSecretKeys;
-
+      const { payload, sentEnv, sentHeaders } = buildMcpUpdatePayload({
+        entityId, snap, base, savedArgs: data.args, declaredKeys,
+      });
       const rec = await bridge.invoke<{ id: string }>("ui.mcp.save", payload);
-      const submittedSecretDrafts = snap.secretDrafts;
-      const submittedClearSet = new Set(snap.clearSecretKeys);
       const committed: McpPageDraft = {
         ...snap,
         envText: sentEnv ? snap.envText : base.envText,
@@ -1120,38 +1019,13 @@ function McpDetailView(props: ResourceDetailProps & { data: McpDetail; usage: Co
         clearSecretKeys: [],
       };
       if (entityIdRef.current === entityId) {
-        pageDraft.setDraft((prev) => {
-          const nextSecretDrafts: Record<string, string> = {};
-          for (const [k, v] of Object.entries(prev.secretDrafts)) {
-            if (submittedSecretDrafts[k] !== v) {
-              nextSecretDrafts[k] = v;
-            }
-          }
-          const nextClearSecretKeys = prev.clearSecretKeys.filter((k) => !submittedClearSet.has(k));
-          const nextEnvText = !sentEnv && prev.envText === snap.envText ? base.envText : prev.envText;
-          const nextHeadersText = !sentHeaders && prev.headersText === snap.headersText ? base.headersText : prev.headersText;
-          if (
-            nextEnvText === prev.envText &&
-            nextHeadersText === prev.headersText &&
-            deepEqualSlice(nextSecretDrafts, prev.secretDrafts) &&
-            deepEqualSlice(nextClearSecretKeys, prev.clearSecretKeys)
-          ) {
-            return prev;
-          }
-          return {
-            ...prev,
-            envText: nextEnvText,
-            headersText: nextHeadersText,
-            secretDrafts: nextSecretDrafts,
-            clearSecretKeys: nextClearSecretKeys,
-          };
-        });
+        pageDraft.setDraft((prev) => reconcileMcpDraftAfterSave(prev, snap, base, sentEnv, sentHeaders));
       }
       pageDraft.commit(committed, entityId);
       await onSaved({
         id: rec.id,
         title: trimmedName || rec.id,
-        meta: `${snap.transport.toUpperCase()} · ${trimmedTarget || rec.id}`,
+        meta: `${snap.transport.toUpperCase()} · ${snap.targetId.trim() || rec.id}`,
       });
     } catch (err) {
       const msg = errorText(err);
@@ -1165,8 +1039,6 @@ function McpDetailView(props: ResourceDetailProps & { data: McpDetail; usage: Co
   const mcpEditUrlError = !readOnly && pageDraft.draft.transport !== "stdio"
     ? mcpUrlErrorMessage(pageDraft.draft.url)
     : undefined;
-  const mcpEditCmdHasWhitespace =
-    !readOnly && pageDraft.draft.transport === "stdio" && hasCommandWhitespace(pageDraft.draft.command);
 
   const mcpValidationIssues = useMemo<PageSaveValidationIssue[]>(() => {
     void locale;
@@ -1260,6 +1132,19 @@ function McpDetailView(props: ResourceDetailProps & { data: McpDetail; usage: Co
               <PropList
                 items={[
                   {
+                    label: t("hand.detail.propResourceId", "资源 ID"),
+                    value: (
+                      <TargetIdCopyValue
+                        targetId={data.id}
+                        copied={copiedKey === "resource"}
+                        dataAction="copy-mcp-resource-id"
+                        buttonLabel={t("hand.action.copyResourceId", "复制资源 ID")}
+                        onCopy={(val) => void handleCopyId(val, "resource")}
+                      />
+                    ),
+                    mono: true,
+                  },
+                  {
                     label: t("hand.detail.propTargetId", "目标标识"),
                     labelExtra: (
                       <AiContextIndicator
@@ -1269,7 +1154,14 @@ function McpDetailView(props: ResourceDetailProps & { data: McpDetail; usage: Co
                         )}
                       />
                     ),
-                    value: data.targetId,
+                    value: (
+                      <TargetIdCopyValue
+                        targetId={data.targetId}
+                        copied={copiedKey === "target"}
+                        dataAction="copy-mcp-id"
+                        onCopy={(val) => void handleCopyId(val, "target")}
+                      />
+                    ),
                     mono: true,
                   },
                   { label: t("hand.detail.propTransport", "传输方式"), value: data.transport },
@@ -1285,7 +1177,7 @@ function McpDetailView(props: ResourceDetailProps & { data: McpDetail; usage: Co
               <Notice
                 tone="info"
                 title={t("hand.detail.mcpNativeTitle", "来自 {name} · 安全映射", { name: data.harnessSource!.displayName })}
-                text={t("hand.detail.mcpNativeText", "配置由原 Harness 只读映射（敏感键已自动隔离进 Vault，原配置文件一字未改），可供其他引擎跨引擎选用。点击「断开关联」只移除受管映射与 Vault 副本，绝不改原文件。")}
+                text={t("hand.detail.mcpNativeText", "配置由原 AI 引擎只读映射（敏感键已自动隔离进 Vault，原配置文件一字未改），可供其他引擎跨引擎选用。点击「断开关联」只移除受管映射与 Vault 副本，绝不改原文件。")}
               />
             </ConfigSectionCard>
           ) : (
@@ -1295,6 +1187,23 @@ function McpDetailView(props: ResourceDetailProps & { data: McpDetail; usage: Co
               dirty={connDirty}
             >
               <div className="sp-form">
+                <PropList
+                  items={[
+                    {
+                      label: t("hand.detail.propResourceId", "资源 ID"),
+                      value: (
+                        <TargetIdCopyValue
+                          targetId={data.id}
+                          copied={copiedKey === "resource"}
+                          dataAction="copy-mcp-resource-id"
+                          buttonLabel={t("hand.action.copyResourceId", "复制资源 ID")}
+                          onCopy={(val) => void handleCopyId(val, "resource")}
+                        />
+                      ),
+                      mono: true,
+                    },
+                  ]}
+                />
                 <div className="sp-form-row">
                   <Field
                     label={t("hand.form.name", "名称")}
@@ -1311,25 +1220,28 @@ function McpDetailView(props: ResourceDetailProps & { data: McpDetail; usage: Co
                       onChange={(e) => pageDraft.patchDraft({ name: e.target.value })}
                     />
                   </Field>
-                  <ResourceIdField
-                    id={`${idPrefix}-target`}
-                    name="targetId"
-                    label={
-                      <>
-                        {t("hand.detail.propTargetId", "目标标识")}
-                        <AiContextIndicator
-                          tooltip={t(
-                            "hand.aiTip.mcpTargetId",
-                            "该标识作为 MCP 工具命名空间前缀提供给 AI（连接命令、地址与密钥本身不进入对话上下文）",
-                          )}
-                        />
-                      </>
-                    }
-                    value={pageDraft.draft.targetId}
-                    onChange={(next) => pageDraft.patchDraft({ targetId: next })}
-                    required={false}
-                    resetKey={data.id}
-                  />
+                  <div className="hand-target-id-row">
+                    <ResourceIdField
+                      id={`${idPrefix}-target`}
+                      name="targetId"
+                      label={
+                        <>
+                          {t("hand.detail.propTargetId", "目标标识")}
+                          <AiContextIndicator tooltip={t("hand.aiTip.mcpTargetId", "该标识作为 MCP 工具命名空间前缀提供给 AI（连接命令、地址与密钥本身不进入对话上下文）")} />
+                        </>
+                      }
+                      value={pageDraft.draft.targetId}
+                      onChange={(next) => pageDraft.patchDraft({ targetId: next })}
+                      required={false}
+                      resetKey={data.id}
+                    />
+                    <CopyTargetIdButton
+                      value={pageDraft.draft.targetId.trim() || data.targetId}
+                      copied={copiedKey === "target"}
+                      dataAction="copy-mcp-id"
+                      onCopy={(val) => void handleCopyId(val, "target")}
+                    />
+                  </div>
                 </div>
                 <Field label={t("hand.detail.propTransport", "传输方式")} htmlFor={`${idPrefix}-transport`}>
                   <Select
@@ -1358,38 +1270,11 @@ function McpDetailView(props: ResourceDetailProps & { data: McpDetail; usage: Co
                           placeholder="npx"
                           onChange={(e) => pageDraft.patchDraft({ command: e.target.value })}
                         />
-                        {mcpEditCmdHasWhitespace && (() => {
-                          const split = splitStdioCommandLine(
-                            pageDraft.draft.command,
-                            pageDraft.draft.argsText,
-                          );
-                          return (
-                            <div className="hand-cmd-split-bar" role="status">
-                              <span>
-                                {split
-                                  ? t(
-                                      "hand.form.commandWhitespaceHint",
-                                      "可执行命令包含空格，请仅填程序名（如 npx、uvx），参数请放入下方「启动参数」栏。",
-                                    )
-                                  : t(
-                                      "hand.form.commandSplitManualHint",
-                                      "命令行含引号或反斜杠，无法自动拆分，请将程序名与各启动参数手动分行填入下方「启动参数」栏。",
-                                    )}
-                              </span>
-                              {split && (
-                                <Button
-                                  size="small"
-                                  variant="primary"
-                                  onClick={() => {
-                                    pageDraft.patchDraft({ command: split.command, argsText: split.argsText });
-                                  }}
-                                >
-                                  {t("hand.form.splitCommandArgs", "一键拆分参数到启动参数栏")}
-                                </Button>
-                              )}
-                            </div>
-                          );
-                        })()}
+                        <McpStdioSplitBar
+                          command={pageDraft.draft.command}
+                          argsText={pageDraft.draft.argsText}
+                          onSplit={(next) => pageDraft.patchDraft(next)}
+                        />
                       </Field>
                       <McpCwdField
                         id={`${idPrefix}-cwd`}
@@ -1487,6 +1372,19 @@ function McpDetailView(props: ResourceDetailProps & { data: McpDetail; usage: Co
             <PropList
               items={[
                 {
+                  label: t("hand.detail.propResourceId", "资源 ID"),
+                  value: (
+                    <TargetIdCopyValue
+                      targetId={data.id}
+                      copied={copiedKey === "resource"}
+                      dataAction="copy-mcp-resource-id"
+                      buttonLabel={t("hand.action.copyResourceId", "复制资源 ID")}
+                      onCopy={(val) => void handleCopyId(val, "resource")}
+                    />
+                  ),
+                  mono: true,
+                },
+                {
                   label: t("hand.detail.propTargetId", "目标标识"),
                   labelExtra: (
                     <AiContextIndicator
@@ -1496,7 +1394,14 @@ function McpDetailView(props: ResourceDetailProps & { data: McpDetail; usage: Co
                       )}
                     />
                   ),
-                  value: data.targetId,
+                  value: (
+                    <TargetIdCopyValue
+                      targetId={data.targetId}
+                      copied={copiedKey === "target"}
+                      dataAction="copy-mcp-id"
+                      onCopy={(val) => void handleCopyId(val, "target")}
+                    />
+                  ),
                   mono: true,
                 },
                 { label: t("hand.detail.propTransport", "传输方式"), value: data.transport },

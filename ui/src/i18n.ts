@@ -68,6 +68,9 @@ const HAND_MESSAGES: MessageBundle = {
   "hand.action.saveMcp": { "zh-CN": "保存 MCP", en: "Save MCP" },
   "hand.action.saveCombo": { "zh-CN": "保存组合", en: "Save Combination" },
   "hand.action.copyId": { "zh-CN": "复制标识", en: "Copy ID" },
+  "hand.action.copyResourceId": { "zh-CN": "复制资源 ID", en: "Copy Resource ID" },
+  "hand.action.confirmAttach": { "zh-CN": "确认并保存", en: "Confirm & Save" },
+  "hand.action.useSuggestedId": { "zh-CN": "改用新 ID「{id}」", en: "Use New ID \"{id}\"" },
   "hand.action.checkShort": { "zh-CN": "测连", en: "Test" },
   "hand.action.checkConn": { "zh-CN": "检查连接", en: "Test Connection" },
   "hand.action.inspect": { "zh-CN": "预检", en: "Inspect" },
@@ -186,6 +189,7 @@ const HAND_MESSAGES: MessageBundle = {
   "hand.detail.incompleteConsumers": { "zh-CN": "未能完整读取本地使用方，引用列表可能不完整。", en: "Could not read all local consumers; the reference list may be incomplete." },
   "hand.detail.noComboItems": { "zh-CN": "组合中暂无条目。", en: "No items in this combination." },
   "hand.detail.notInstalled": { "zh-CN": "未安装", en: "Not installed" },
+  "hand.detail.propResourceId": { "zh-CN": "资源 ID", en: "Resource ID" },
   "hand.detail.propTargetId": { "zh-CN": "目标标识", en: "Target ID" },
   "hand.detail.propEntryFile": { "zh-CN": "入口文件", en: "Entry File" },
   "hand.detail.propDigest": { "zh-CN": "内容指纹", en: "Content Digest" },
@@ -202,9 +206,9 @@ const HAND_MESSAGES: MessageBundle = {
   "hand.detail.upstreamTitle": { "zh-CN": "上游有可用更新（v{from} → v{to}）", en: "Upstream update available (v{from} → v{to})" },
   "hand.detail.upstreamText": { "zh-CN": "查看三方差异并按需合并上游主干更新，你的本地修改与私人标签会被自动保护。", en: "Review 3-way diff and merge upstream changes while preserving local edits and private tags." },
   "hand.detail.skillNativeTitle": { "zh-CN": "来自 {name} · 软链关联", en: "From {name} · Symlinked" },
-  "hand.detail.skillNativeText": { "zh-CN": "源文件原地保留在原 Harness 目录，支持跨引擎挂给其他 Harness、自定义身份与项目组。可自由维护下方我的标签；点击「断开关联」只移除软链，100% 不删原文件。", en: "Original files stay untouched in the source Harness directory. Unlinking only removes the managed symlink." },
+  "hand.detail.skillNativeText": { "zh-CN": "源文件原地保留在原 AI 引擎目录，支持跨引擎挂给其他 AI 引擎、自定义身份与项目组。可自由维护下方我的标签；点击「断开关联」只移除软链，100% 不删原文件。", en: "Original files stay untouched in the source AI engine directory. Unlinking only removes the managed symlink." },
   "hand.detail.mcpNativeTitle": { "zh-CN": "来自 {name} · 安全映射", en: "From {name} · Mapped" },
-  "hand.detail.mcpNativeText": { "zh-CN": "配置由原 Harness 只读映射（敏感键已自动隔离进 Vault，原配置文件一字未改），可供其他引擎跨引擎选用。点击「断开关联」只移除受管映射与 Vault 副本，绝不改原文件。", en: "Read-only mapping from the source Harness with secrets isolated in Vault. Unlinking never modifies the source config." },
+  "hand.detail.mcpNativeText": { "zh-CN": "配置由原 AI 引擎只读映射（敏感键已自动隔离进 Vault，原配置文件一字未改），可供其他引擎跨引擎选用。点击「断开关联」只移除受管映射与 Vault 副本，绝不改原文件。", en: "Read-only mapping from the source AI engine with secrets isolated in Vault. Unlinking never modifies the source config." },
 
   "hand.secrets.title": { "zh-CN": "就地密钥与环境绑定", en: "In-Place Secrets & Bindings" },
   "hand.secrets.sub": { "zh-CN": "敏感值仅加密写入本机 Vault，绝不落开放 JSON。", en: "Secret values are encrypted directly into local Vault and never written to open JSON." },
@@ -487,9 +491,13 @@ const HAND_MESSAGES: MessageBundle = {
   "hand.err.skillSymlinkEscape": { "zh-CN": "Skill 导入失败，目录中存在指向外部的快捷方式/软链接。请移除该软链接，或把真实文件放进目录后重试。", en: "Skill import failed because a file links outside the Skill directory. Remove the link and retry." },
   "hand.err.skillSymlinkEscapeNamed": { "zh-CN": "Skill 导入失败，文件「{name}」链接到了 Skill 目录之外。请移除该快捷方式/软链接，或把真实文件放进目录后重试。", en: "Skill import failed because \"{name}\" links outside the Skill directory. Remove the link and retry." },
   "hand.err.badSecretKey": { "zh-CN": "每行只填一个密钥键名（如 GITHUB_TOKEN），密钥值请在下方或详情页就地录入。", en: "Enter one key name per line (e.g. GITHUB_TOKEN). Enter secret values in the fields below." },
+  "hand.err.danglingCombinations": { "zh-CN": "资源 ID 命中已有工具组合的缺失引用，请确认是否接管或更换资源 ID。", en: "This resource ID matches a dangling reference in existing combinations. Confirm attachment or choose another ID." },
+  "hand.confirm.danglingTitle": { "zh-CN": "命中已有组合缺失引用", en: "Matches Dangling Combination Reference" },
+  "hand.confirm.danglingText": { "zh-CN": "资源 ID「{id}」命中工具组合「{combos}」中的缺失项，继续保存将自动接管该引用。", en: "Resource ID \"{id}\" matches a missing slot in combination(s) \"{combos}\". Saving will automatically attach it." },
 
   "hand.consumer.identity": { "zh-CN": "身份", en: "Identity" },
   "hand.consumer.member": { "zh-CN": "项目组席位", en: "Group Seat" },
+  "hand.consumer.secretary": { "zh-CN": "秘书", en: "Secretary" },
 
   "hand.guide.title": { "zh-CN": "工具 · 速查指引", en: "Tools · Quick Guide" },
   "hand.guide.sub": {
