@@ -33,7 +33,6 @@ import type {
   TagRecord,
 } from "../../src/contract.js";
 import { t } from "./i18n.js";
-import { validateMcpUrl } from "./hand-validation.js";
 
 export { OFFICIAL_MARKET_CATEGORIES };
 export type {
@@ -104,15 +103,7 @@ export function errorText(err: unknown): string {
 }
 
 export function mcpUrlErrorMessage(raw: string): string | undefined {
-  const err = validateMcpUrl(raw);
-  if (!err) return undefined;
-  if (err === "empty") return t("hand.val.urlRequired", "请输入服务地址 URL。");
-  if (err === "whitespace") return t("hand.val.urlWhitespace", "服务地址不能包含空格或换行。");
-  if (err === "invalid_protocol") return t("hand.val.urlProtocol", "服务地址必须以 http:// 或 https:// 开头。");
-  if (err === "embedded_credentials") {
-    return t("hand.val.urlEmbeddedCreds", "请勿在 URL 中嵌入用户名或密码，请改用下方「请求头凭据」通过本机 Vault 安全注入。");
-  }
-  return t("hand.val.urlInvalid", "请输入合法的服务地址 URL（例如 https://example.com/mcp）。");
+  return raw.trim() ? undefined : t("hand.val.urlRequired", "请输入服务地址 URL。");
 }
 
 export function credentialKeys(raw: string): string[] {
