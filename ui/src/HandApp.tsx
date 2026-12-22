@@ -355,24 +355,31 @@ function HandAppInner() {
     void loadResources();
   }, [loadResources]);
 
-  const flushHiddenDirty = useCallback(() => {
+  const flushHiddenDirty = useCallback((forceOnShellShow = false) => {
     const nextVisible = shellVisibleRef.current && !documentHiddenRef.current;
     viewVisibleRef.current = nextVisible;
-    if (!nextVisible) return;
+    if (!nextVisible && !forceOnShellShow) return;
     const dirty = hiddenDirtyRef.current;
     if (!dirty.resources && !dirty.harness && !dirty.consumers) return;
     const { resources, harness, consumers } = dirty;
     dirty.resources = false;
     dirty.harness = false;
     dirty.consumers = false;
-    if (resources && (tabRef.current === "skill" || tabRef.current === "mcp" || tabRef.current === "combinations")) {
+    const currentKind = KIND_FOR_TAB[tabRef.current];
+    let refreshedResources = false;
+    if (resources && currentKind) {
+      refreshedResources = true;
       void loadResources();
     }
     if (harness) {
       setHarnessRefreshTick((n) => n + 1);
     }
-    if (consumers && tabRef.current === "consumers") {
-      setConsumersRefreshTick((n) => n + 1);
+    if (consumers) {
+      if (tabRef.current === "consumers") {
+        setConsumersRefreshTick((n) => n + 1);
+      } else if (!refreshedResources && currentKind && selectedRef.current[currentKind]) {
+        setDetailRefreshTick((n) => n + 1);
+      }
     }
   }, [loadResources]);
 
@@ -380,7 +387,7 @@ function HandAppInner() {
     if (typeof document === "undefined") return;
     const syncDocumentVisibility = () => {
       documentHiddenRef.current = document.hidden === true;
-      flushHiddenDirty();
+      flushHiddenDirty(false);
     };
     document.addEventListener("visibilitychange", syncDocumentVisibility);
     return () => document.removeEventListener("visibilitychange", syncDocumentVisibility);
@@ -395,20 +402,28 @@ function HandAppInner() {
       if (impact.consumers) hiddenDirtyRef.current.consumers = true;
       return;
     }
-    if (impact.resources && (tabRef.current === "skill" || tabRef.current === "mcp" || tabRef.current === "combinations")) {
+    const currentKind = KIND_FOR_TAB[tabRef.current];
+    let refreshedResources = false;
+    if (impact.resources && currentKind) {
+      refreshedResources = true;
       void loadResources();
     }
     if (impact.harness) {
       setHarnessRefreshTick((n) => n + 1);
     }
-    if (impact.consumers && tabRef.current === "consumers") {
-      setConsumersRefreshTick((n) => n + 1);
+    if (impact.consumers) {
+      if (tabRef.current === "consumers") {
+        setConsumersRefreshTick((n) => n + 1);
+      } else if (!refreshedResources && currentKind && selectedRef.current[currentKind]) {
+        setDetailRefreshTick((n) => n + 1);
+      }
     }
   });
 
   useUiEvent<{ visible?: boolean }>("shell.visibility", (payload) => {
-    shellVisibleRef.current = payload?.visible !== false;
-    flushHiddenDirty();
+    const nextShellVisible = payload?.visible !== false;
+    shellVisibleRef.current = nextShellVisible;
+    flushHiddenDirty(nextShellVisible);
   });
 
   const handleTabChange = useCallback(

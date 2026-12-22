@@ -38,9 +38,12 @@ async function loadHandHarness() {
           "export const Fragment = Symbol.for('react.fragment');",
           "export function useState(init) {",
           "  const i = idx++;",
-          "  if (!(i in slots)) slots[i] = typeof init === 'function' ? init() : init;",
-          "  const set = (v) => { slots[i] = typeof v === 'function' ? v(slots[i]) : v; };",
-          "  return [slots[i], set];",
+          "  if (!(i in slots)) {",
+          "    const entry = { value: typeof init === 'function' ? init() : init, set: null };",
+          "    entry.set = (v) => { entry.value = typeof v === 'function' ? v(entry.value) : v; };",
+          "    slots[i] = entry;",
+          "  }",
+          "  return [slots[i].value, slots[i].set];",
           "}",
           "export function useRef(init) {",
           "  const i = idx++;",
@@ -109,13 +112,16 @@ async function loadHandHarness() {
           "export const ProgressiveGuidePanel = noop;",
           "export const StandaloneSettingsPanel = noop;",
           "export const SubPageShell = noop;",
+          "const stableToast = { push() {} };",
+          "const stableGuide = { open: false, setOpen() {}, toggle() {} };",
+          "const stablePrefs = { preferences: { locale: 'zh-CN', theme: 'day' } };",
           "export const useHostSurface = () => 'embedded';",
-          "export const usePaperToast = () => ({ push() {} });",
+          "export const usePaperToast = () => stableToast;",
           "export const usePersistedSubView = (_key, _list, def) => useState(def);",
-          "export const useProgressiveGuideState = () => ({ open: false, setOpen() {}, toggle() {} });",
+          "export const useProgressiveGuideState = () => stableGuide;",
           "export const useUiBridge = () => activeBridge;",
           "export const useUiLocale = () => 'zh-CN';",
-          "export const useUiPreferences = () => ({ preferences: { locale: 'zh-CN', theme: 'day' } });",
+          "export const useUiPreferences = () => stablePrefs;",
           "export const extractMarketCategories = () => [];",
           "export const formatMarketSourceLabel = () => '';",
           "export const formatVortexError = (err) => String(err ?? '');",
@@ -293,18 +299,24 @@ describe("Hand of AI opendata.changed filtering and visibility-gated dirty flush
       assert.equal(calls.length, 4);
       calls.length = 0;
 
-      // 5. Hide via document.hidden -> relevant change -> still hidden when shell.visibility=true until document becomes visible!
+      // 5. T3-5: Hide via document.hidden (occluded window) -> relevant change -> 0 RPCs while hidden,
+      //    and shell.visibility=true flushes dirty immediately even while document.hidden remains true!
       fakeDocument.hidden = true;
       for (const fn of docListeners.get("visibilitychange") ?? []) fn();
       mod.__emitEvent("opendata.changed", { kind: "combination" });
-      mod.__emitEvent("shell.visibility", { visible: true });
       await new Promise((r) => setTimeout(r, 0));
       assert.deepEqual(calls, []);
 
+      mod.__emitEvent("shell.visibility", { visible: true });
+      await new Promise((r) => setTimeout(r, 0));
+      assert.equal(calls.length, 4);
+      calls.length = 0;
+
+      // Returning document.hidden=false after already flushed fires 0 duplicate RPCs.
       fakeDocument.hidden = false;
       for (const fn of docListeners.get("visibilitychange") ?? []) fn();
       await new Promise((r) => setTimeout(r, 0));
-      assert.equal(calls.length, 4);
+      assert.deepEqual(calls, []);
 
       // 6. Switch to consumers tab, hide, receive identity change => 0 loadResources on return, consumers refreshTick increments.
       const treeBefore = render();
@@ -324,6 +336,25 @@ describe("Hand of AI opendata.changed filtering and visibility-gated dirty flush
       const treeConsumersAfter = render();
       const consumersTabAfter = findPaperTabsProps(treeConsumersAfter).tabs.find((t) => t.id === "consumers");
       assert.equal(consumersTabAfter.content.props.children[1].props.refreshTick, tickBefore + 1);
+
+      // 7. S-1: On skill tab with a selected skill, identity change bumps detailRefreshTick without calling loadResources.
+      tabsBefore.onChange("skill");
+      const treeSkill0 = render();
+      const skillTab0 = findPaperTabsProps(treeSkill0).tabs.find((t) => t.id === "skill");
+      const resourceView0 = skillTab0.content.props.children[1];
+      resourceView0.props.onSelectId("s1");
+      const treeSkill1 = render();
+      const detailTickBefore = findPaperTabsProps(treeSkill1).tabs.find((t) => t.id === "skill").content.props.children[1].props.detailRefreshTick;
+      calls.length = 0;
+
+      mod.__emitEvent("shell.visibility", { visible: false });
+      mod.__emitEvent("opendata.changed", { kind: "identity" });
+      mod.__emitEvent("shell.visibility", { visible: true });
+      await new Promise((r) => setTimeout(r, 0));
+      assert.deepEqual(calls, []);
+      const treeSkill2 = render();
+      const detailTickAfter = findPaperTabsProps(treeSkill2).tabs.find((t) => t.id === "skill").content.props.children[1].props.detailRefreshTick;
+      assert.equal(detailTickAfter, detailTickBefore + 1);
     } finally {
       mod.__reset();
       globalThis.document = prevDocument;
