@@ -80,6 +80,43 @@ async function fetchAllItems(
   return { items, errors };
 }
 
+export interface HandOpenDataChangedPayload {
+  kind?: unknown;
+  resourceKind?: unknown;
+}
+
+export interface HandDirtyFlags {
+  resources: boolean;
+  harness: boolean;
+  consumers: boolean;
+}
+
+export function classifyHandOpenDataChange(
+  payload: HandOpenDataChangedPayload | null | undefined,
+): HandDirtyFlags {
+  const kind = payload && typeof payload === "object" ? payload.kind : undefined;
+  const resourceKind = payload && typeof payload === "object" ? payload.resourceKind : undefined;
+  if (kind === undefined || kind === "harness") {
+    return { resources: true, harness: true, consumers: true };
+  }
+  if (kind === "skill" || kind === "mcp" || kind === "combination") {
+    return { resources: true, harness: false, consumers: true };
+  }
+  if (kind === "identity" || kind === "workspace" || kind === "secretary") {
+    return { resources: false, harness: false, consumers: true };
+  }
+  if (
+    kind === "user-tags" &&
+    (resourceKind === undefined ||
+      resourceKind === "skill" ||
+      resourceKind === "mcp" ||
+      resourceKind === "combination")
+  ) {
+    return { resources: true, harness: false, consumers: false };
+  }
+  return { resources: false, harness: false, consumers: false };
+}
+
 export function HandApp() {
   return (
     <PaperToastProvider>
@@ -140,6 +177,12 @@ function HandAppInner() {
   selectedRef.current = selectedByKind;
   const tabRef = useRef(tab);
   tabRef.current = tab;
+  const shellVisibleRef = useRef(
+    typeof document === "undefined" || document.documentElement.dataset.spViewHidden !== "true",
+  );
+  const documentHiddenRef = useRef(typeof document !== "undefined" && document.hidden === true);
+  const viewVisibleRef = useRef(shellVisibleRef.current && !documentHiddenRef.current);
+  const hiddenDirtyRef = useRef<HandDirtyFlags>({ resources: false, harness: false, consumers: false });
   const dirtyByKindRef = useRef<Record<ResourceKind, { dirty: boolean; label: string }>>({
     skill: { dirty: false, label: "" },
     mcp: { dirty: false, label: "" },
@@ -312,19 +355,60 @@ function HandAppInner() {
     void loadResources();
   }, [loadResources]);
 
-  useUiEvent("opendata.changed", () => {
-    if (tabRef.current === "skill" || tabRef.current === "mcp" || tabRef.current === "combinations") {
+  const flushHiddenDirty = useCallback(() => {
+    const nextVisible = shellVisibleRef.current && !documentHiddenRef.current;
+    viewVisibleRef.current = nextVisible;
+    if (!nextVisible) return;
+    const dirty = hiddenDirtyRef.current;
+    if (!dirty.resources && !dirty.harness && !dirty.consumers) return;
+    const { resources, harness, consumers } = dirty;
+    dirty.resources = false;
+    dirty.harness = false;
+    dirty.consumers = false;
+    if (resources && (tabRef.current === "skill" || tabRef.current === "mcp" || tabRef.current === "combinations")) {
       void loadResources();
     }
-    setHarnessRefreshTick((n) => n + 1);
+    if (harness) {
+      setHarnessRefreshTick((n) => n + 1);
+    }
+    if (consumers && tabRef.current === "consumers") {
+      setConsumersRefreshTick((n) => n + 1);
+    }
+  }, [loadResources]);
+
+  useEffect(() => {
+    if (typeof document === "undefined") return;
+    const syncDocumentVisibility = () => {
+      documentHiddenRef.current = document.hidden === true;
+      flushHiddenDirty();
+    };
+    document.addEventListener("visibilitychange", syncDocumentVisibility);
+    return () => document.removeEventListener("visibilitychange", syncDocumentVisibility);
+  }, [flushHiddenDirty]);
+
+  useUiEvent<HandOpenDataChangedPayload>("opendata.changed", (payload) => {
+    const impact = classifyHandOpenDataChange(payload);
+    if (!impact.resources && !impact.harness && !impact.consumers) return;
+    if (!viewVisibleRef.current) {
+      if (impact.resources) hiddenDirtyRef.current.resources = true;
+      if (impact.harness) hiddenDirtyRef.current.harness = true;
+      if (impact.consumers) hiddenDirtyRef.current.consumers = true;
+      return;
+    }
+    if (impact.resources && (tabRef.current === "skill" || tabRef.current === "mcp" || tabRef.current === "combinations")) {
+      void loadResources();
+    }
+    if (impact.harness) {
+      setHarnessRefreshTick((n) => n + 1);
+    }
+    if (impact.consumers && tabRef.current === "consumers") {
+      setConsumersRefreshTick((n) => n + 1);
+    }
   });
 
   useUiEvent<{ visible?: boolean }>("shell.visibility", (payload) => {
-    if (payload?.visible === false) return;
-    if (tabRef.current === "skill" || tabRef.current === "mcp" || tabRef.current === "combinations") {
-      void loadResources();
-    }
-    setHarnessRefreshTick((n) => n + 1);
+    shellVisibleRef.current = payload?.visible !== false;
+    flushHiddenDirty();
   });
 
   const handleTabChange = useCallback(
