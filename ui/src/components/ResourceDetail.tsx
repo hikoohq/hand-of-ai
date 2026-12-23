@@ -31,7 +31,6 @@ import {
   type PageSaveValidationIssue,
 } from "@hikoo-core/ai-weaver-ui/react";
 import {
-  badgeClassForKind,
   consumerKindLabel,
   credentialKeys,
   errorText,
@@ -63,7 +62,8 @@ import {
   type McpPageDraft,
   type SkillPageDraft,
 } from "../resource-identity-model.js";
-import { ComboItemPreviewCard, type ComboPreviewEntry } from "./ComboItemPreview.js";
+import type { ComboPreviewEntry } from "./ComboItemPreview.js";
+import { ComboToolRow, type ComboToolRowActions } from "./ComboToolRow.js";
 import { McpCwdField, McpStdioSplitBar } from "./McpCwdField.js";
 import { McpSecretsPanel } from "./McpSecretsPanel.js";
 
@@ -1782,6 +1782,14 @@ function ComboDetailView(props: ResourceDetailProps & { data: CombinationRecord;
     if (willOpen) void fetchItemPreview(kind, id);
   };
 
+  const toolRowActionsRef = useRef<ComboToolRowActions | null>(null);
+  toolRowActionsRef.current = {
+    toggle: toggleItem,
+    expand: toggleExpand,
+    retry: (kind, id) => void fetchItemPreview(kind, id, true),
+    openDetail: (kind, id) => onJump({ kind, id }),
+  };
+
   const handleSaveCombo = async () => {
     if (!bridge || saving || !dirty) return;
     const snap = pageDraft.draft;
@@ -1952,75 +1960,17 @@ function ComboDetailView(props: ResourceDetailProps & { data: CombinationRecord;
                 ].map(({ kind, collection, item }) => {
                   const key = `${collection}|${item.id}`;
                   const cacheKey = `${kind}:${item.id}`;
-                  const expanded = expandedKeys.has(cacheKey);
-                  const entry = previewCache[cacheKey];
-                  const panelId = `${idPrefix}-acc-${kind}-${item.id}`;
                   return (
-                    <div
-                      className="hand-combo-item"
-                      data-open={expanded ? "true" : "false"}
-                      data-combo-row={cacheKey}
+                    <ComboToolRow
                       key={key}
-                    >
-                      <div className={`sp-row sp-row--compact hand-combo-row${expanded ? " is-expanded" : ""}`}>
-                        <span className="sp-row-lead">
-                          <input
-                            type="checkbox"
-                            className="hand-combo-checkbox"
-                            checked={chosenSet.has(key)}
-                            aria-label={t("hand.combo.toggleCheck", "勾选 {name}", { name: item.title })}
-                            onChange={(e) => toggleItem(key, e.target.checked)}
-                          />
-                        </span>
-                        <button
-                          type="button"
-                          className="sp-row-main hand-combo-toggle"
-                          aria-expanded={expanded}
-                          aria-controls={panelId}
-                          onClick={() => toggleExpand(kind, item.id)}
-                        >
-                          <span className="sp-row-title">
-                            <span className="sp-row-name" title={item.title}>{item.title}</span>
-                          </span>
-                        </button>
-                        <span className="sp-row-aside">
-                          <span className={badgeClassForKind(kind)}>
-                            {kind === "skill" ? t("hand.kind.skill", "Skill") : t("hand.kind.mcp", "MCP")}
-                          </span>
-                        </span>
-                        <span className="sp-row-end">
-                          <button
-                            type="button"
-                            className="hand-combo-chev-btn"
-                            aria-expanded={expanded}
-                            aria-controls={panelId}
-                            aria-label={
-                              expanded
-                                ? t("hand.combo.collapseItem", "收起 {name}", { name: item.title })
-                                : t("hand.combo.expandItem", "展开 {name}", { name: item.title })
-                            }
-                            onClick={() => toggleExpand(kind, item.id)}
-                          >
-                            <svg className="hand-combo-chev" viewBox="0 0 16 16" aria-hidden="true">
-                              <path d="M4 6.5L8 10.5L12 6.5" />
-                            </svg>
-                          </button>
-                        </span>
-                      </div>
-                      <div id={panelId} className="hand-combo-acc-panel">
-                        <div className="hand-combo-acc-inner" inert={!expanded || undefined}>
-                          {(expanded || Boolean(entry)) && (
-                            <ComboItemPreviewCard
-                              kind={kind}
-                              item={item}
-                              entry={entry}
-                              onRetry={() => void fetchItemPreview(kind, item.id, true)}
-                              onOpenDetail={() => onJump({ kind, id: item.id })}
-                            />
-                          )}
-                        </div>
-                      </div>
-                    </div>
+                      kind={kind}
+                      item={item}
+                      panelId={`${idPrefix}-acc-${kind}-${item.id}`}
+                      checked={chosenSet.has(key)}
+                      expanded={expandedKeys.has(cacheKey)}
+                      entry={previewCache[cacheKey]}
+                      actions={toolRowActionsRef}
+                    />
                   );
                 })}
                 {!q &&
