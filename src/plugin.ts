@@ -26,6 +26,7 @@ const listItemsSchema = z.object({
   tagIds: z.array(nonEmptyStringSchema).optional(),
   cursor: z.union([z.string(), z.number()]).nullish(),
   limit: z.union([z.string(), z.number()]).optional(),
+  snapshotToken: z.string().optional(),
 });
 
 const getItemSchema = z.object({
@@ -47,6 +48,7 @@ const coreOnlyAccess = (caller?: RpcCallContext) => caller?.callerKind === "plug
 const marketExportAccess = { kind: "plugin", allowPrivileges: ["market", "evaluation"] } as const;
 const marketWriteAccess = { kind: "plugin", allowPrivileges: ["market"] } as const;
 const marketId = z.strictObject({ id: hikooIdSchema });
+const marketIds = z.strictObject({ ids: z.array(hikooIdSchema).max(500) });
 const marketRevision = marketId.extend({ expectedRevision: z.string().regex(/^[0-9a-f]{64}$/).nullable() });
 const marketSkillApply = marketRevision.extend({
   document: z.strictObject({ files: z.record(z.string(), z.strictObject({
@@ -134,6 +136,12 @@ const tagsSaveSchema = z.object({
 export function createHandOfAiPlugin(): PluginModule {
   return definePlugin(PLUGIN_MANIFEST, (context, kit) => {
     const lib = new OpenLibrary(resolveHikooHome(context.homeDir), context.host, context.logger);
+    if (typeof context.host.onEvent === "function") {
+      kit.events.onTopic("opendata.changed", payload => {
+        const { kind } = (payload ?? {}) as { kind?: string };
+        if (!kind || ["skill", "mcp", "combination", "user-tags"].includes(kind)) lib.invalidateCatalog();
+      });
+    }
     const consumers = new ConsumersDirectory(lib.home, (layers, resources) => lib.resolve(layers, resources));
     const callCore = <T = unknown>(method: string, params: Record<string, unknown>) =>
       context.host.callCapability<T>("hikoo.core", method, params, { pluginId: "vortex.core" });
@@ -175,7 +183,7 @@ export function createHandOfAiPlugin(): PluginModule {
           access: coreOnlyAccess,
           serialize: true,
           input: inlineToolSaveSchema,
-          handler: (p) => lib.saveInlineTool(p),
+          handler: (p) => lib.updateCatalog(() => lib.saveInlineTool(p)),
         }),
         "tooling.consumers.targets": rpcMethod({
           access: "public",
@@ -210,28 +218,28 @@ export function createHandOfAiPlugin(): PluginModule {
           handler: ({ id, userTags, create = id === undefined, ...fields }) => {
             if (!create && id === undefined) throw invalidArgument("Skill ID is required when updating.");
             if (!create && id !== undefined && userTags !== undefined && Object.values(fields).every(value => value === undefined)) {
-              return lib.saveUserTags({ collection: COLLECTIONS.SKILLS, id, tags: userTags });
+              return lib.updateCatalog(() => lib.saveUserTags({ collection: COLLECTIONS.SKILLS, id, tags: userTags }));
             }
-            return lib.saveSkill({ ...fields, id, userTags }, !create);
+            return lib.updateCatalog(() => lib.saveSkill({ ...fields, id, userTags }, !create));
           },
         }),
         "ui.skills.import": rpcMethod({
           access: "ownUi",
           serialize: true,
           input: skillSaveSchema,
-          handler: (p) => lib.saveSkill(p),
+          handler: (p) => lib.updateCatalog(() => lib.saveSkill(p)),
         }),
         "ui.skills.update": rpcMethod({
           access: "ownUi",
           serialize: true,
           input: skillSaveSchema.extend({ id: hikooIdSchema }),
-          handler: (p) => lib.saveSkill(p, true),
+          handler: (p) => lib.updateCatalog(() => lib.saveSkill(p, true)),
         }),
         "ui.skills.delete": rpcMethod({
           access: "ownUi",
           serialize: true,
           input: idOnlySchema,
-          handler: (p) => lib.remove("skill", p.id),
+          handler: (p) => lib.updateCatalog(() => lib.remove("skill", p.id)),
         }),
         "ui.mcp.get": rpcMethod({
           access: "ownUi",
@@ -249,16 +257,16 @@ export function createHandOfAiPlugin(): PluginModule {
           input: z.union([tagsOnlySaveSchema, z.object({ id: hikooIdSchema, document: z.unknown(), confirmedCombinationIds }),
             mcpSaveSchema.extend({ confirmedCombinationIds })]),
           handler: (p) => {
-            if ("document" in p) return lib.importMcp(p.id, p.document, p.confirmedCombinationIds);
-            if ("transport" in p) return lib.saveMcp(p);
-            return lib.saveUserTags({ collection: COLLECTIONS.MCP, id: p.id, tags: p.userTags });
+            if ("document" in p) return lib.updateCatalog(() => lib.importMcp(p.id, p.document, p.confirmedCombinationIds));
+            if ("transport" in p) return lib.updateCatalog(() => lib.saveMcp(p));
+            return lib.updateCatalog(() => lib.saveUserTags({ collection: COLLECTIONS.MCP, id: p.id, tags: p.userTags }));
           },
         }),
         "ui.mcp.delete": rpcMethod({
           access: "ownUi",
           serialize: true,
           input: idOnlySchema,
-          handler: (p) => lib.remove("mcp", p.id),
+          handler: (p) => lib.updateCatalog(() => lib.remove("mcp", p.id)),
         }),
         "ui.mcp.secrets.set": rpcMethod({
           access: "ownUi",
@@ -336,43 +344,49 @@ export function createHandOfAiPlugin(): PluginModule {
           access: "ownUi",
           serialize: true,
           input: comboSaveSchema,
-          handler: (p) => lib.saveCombination(p),
+          handler: (p) => lib.updateCatalog(() => lib.saveCombination(p)),
         }),
         "ui.combinations.delete": rpcMethod({
           access: "ownUi",
           serialize: true,
           input: idOnlySchema,
-          handler: (p) => lib.remove("combination", p.id),
+          handler: (p) => lib.updateCatalog(() => lib.remove("combination", p.id)),
         }),
         "ui.tags.save": rpcMethod({
           access: "ownUi",
           serialize: true,
           input: tagsSaveSchema,
-          handler: (p) => lib.saveUserTags(p),
+          handler: (p) => lib.updateCatalog(() => lib.saveUserTags(p)),
         }),
         "ui.userTags.save": rpcMethod({
           access: "ownUi",
           serialize: true,
           input: tagsSaveSchema,
-          handler: (p) => lib.saveUserTags(p),
+          handler: (p) => lib.updateCatalog(() => lib.saveUserTags(p)),
+        }),
+        "market.skills.exists": rpcMethod({
+          access: marketExportAccess, input: marketIds, handler: ({ ids }) => lib.marketExists("skill", ids),
         }),
         "market.skills.export": rpcMethod({
           access: marketExportAccess, serialize: true, input: marketId, handler: ({ id }) => lib.marketExportSkill(id),
         }),
         "market.skills.apply": rpcMethod({
-          access: marketWriteAccess, serialize: true, input: marketSkillApply, handler: p => lib.marketApplySkill(p),
+          access: marketWriteAccess, serialize: true, input: marketSkillApply, handler: p => lib.updateCatalog(() => lib.marketApplySkill(p)),
         }),
         "market.skills.delete": rpcMethod({
-          access: marketWriteAccess, serialize: true, input: marketId, handler: ({ id }) => lib.remove("skill", id, { archiveSkill: true }),
+          access: marketWriteAccess, serialize: true, input: marketId, handler: ({ id }) => lib.updateCatalog(() => lib.remove("skill", id, { archiveSkill: true })),
+        }),
+        "market.mcps.exists": rpcMethod({
+          access: marketExportAccess, input: marketIds, handler: ({ ids }) => lib.marketExists("mcp", ids),
         }),
         "market.mcps.export": rpcMethod({
           access: marketExportAccess, input: marketId, handler: ({ id }) => lib.marketExportMcp(id),
         }),
         "market.mcps.apply": rpcMethod({
-          access: marketWriteAccess, serialize: true, input: marketMcpApply, handler: p => lib.marketApplyMcp(p),
+          access: marketWriteAccess, serialize: true, input: marketMcpApply, handler: p => lib.updateCatalog(() => lib.marketApplyMcp(p)),
         }),
         "market.mcp.delete": rpcMethod({
-          access: marketWriteAccess, serialize: true, input: marketId, handler: ({ id }) => lib.remove("mcp", id),
+          access: marketWriteAccess, serialize: true, input: marketId, handler: ({ id }) => lib.updateCatalog(() => lib.remove("mcp", id)),
         }),
       }),
     };

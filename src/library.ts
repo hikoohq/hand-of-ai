@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { realpath, stat } from "node:fs/promises";
+import { lstat, realpath, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, isAbsolute, join } from "node:path";
 import { conflict, failedPrecondition, invalidArgument, isVortexError, MARKET_MARKER, notFound,
@@ -8,6 +8,7 @@ import { conflict, failedPrecondition, invalidArgument, isVortexError, MARKET_MA
 import {
   checkId,
   configDigest,
+  directories,
   inspectSkill,
   normalizeUserTags,
   object,
@@ -40,6 +41,7 @@ import {
 } from "@hikoo-core/ai-scroll-spec";
 import {
   COLLECTIONS,
+  type ListResult,
   type ResolveLayer,
   type ResolveResult,
   type ToolRef,
@@ -73,6 +75,15 @@ function toId(input: unknown, name: string) {
 }
 type Tool = Skill | Mcp | Combination;
 type NativeLinks = Awaited<ReturnType<typeof readHarnessNativeLinks>>;
+type CatalogSnapshot = Pick<ListResult, "items" | "availableTags" | "availableUserTags" | "errors"> & {
+  version: number;
+  query: string;
+  expiresAt: number;
+};
+
+function missingEntry(error: NodeJS.ErrnoException) {
+  if (error.code !== "ENOENT" && error.code !== "ENOTDIR") throw error;
+}
 
 const privateTagFields = { tags: undefined, userTags: undefined, localCategories: undefined, category: undefined };
 
@@ -238,12 +249,27 @@ function item(r: Skill | Mcp, userTags: string[], links: NativeLinks, adopted?: 
 }
 export class OpenLibrary {
   private readonly userTags: UserTagsClient;
+  private catalogVersion = 0;
+  private catalogWrites = 0;
+  private readonly snapshots = new Map<string, CatalogSnapshot>();
 
   constructor(
     readonly home: string,
     private readonly host: PluginHostBridge,
     private readonly logger: Pick<PluginLogger, "warn"> = console,
   ) { this.userTags = new UserTagsClient(host); }
+
+  invalidateCatalog() {
+    this.catalogVersion++;
+    this.snapshots.clear();
+  }
+
+  async updateCatalog<T>(write: () => Promise<T>): Promise<T> {
+    this.catalogWrites++;
+    this.invalidateCatalog();
+    try { return await write(); }
+    finally { this.catalogWrites--; this.invalidateCatalog(); }
+  }
 
   private async callCore<T = unknown>(method: string, params: Record<string, unknown>) {
     return this.host.callCapability<T>("hikoo.core", method, params, { pluginId: "vortex.core" });
@@ -278,26 +304,40 @@ export class OpenLibrary {
     }
   }
 
-  async list(p: Document) {
+  async list(p: Document): Promise<ListResult> {
     const ks: Kind[] = p.collection === COLLECTIONS.TOOLS ? ["skill", "mcp"] : [kind(p.collection)];
+    const collection = p.collection as string;
+    const tags = p.tagIds === undefined ? [] : tagNames(p.tagIds).sort();
+    const start = Number(p.cursor ?? 0), limit = Math.min(200, Math.max(1, Number(p.limit ?? 100)));
+    if (!Number.isSafeInteger(start) || start < 0 || !Number.isSafeInteger(limit)) throw invalidArgument("Invalid page.");
+    const query = JSON.stringify([collection, tags]);
+    const version = this.catalogVersion;
+    const token = start > 0 && typeof p.snapshotToken === "string" ? p.snapshotToken : undefined;
+    const page = ({ items, availableTags, availableUserTags, errors }: CatalogSnapshot, snapshotToken?: string): ListResult => ({
+      collection, items: structuredClone(items.slice(start, start + limit)),
+      availableTags: structuredClone(availableTags), availableUserTags: [...availableUserTags], errors: structuredClone(errors),
+      nextCursor: start + limit < items.length ? String(start + limit) : null,
+      ...(snapshotToken !== undefined && { snapshotToken }),
+    });
+    const cached = token === undefined ? undefined : this.snapshots.get(token);
+    if (cached?.version === version && cached.query === query && cached.expiresAt > performance.now()) return page(cached, token);
+
     const [{ resources, errors }, userTags, links, adopted] = await Promise.all([
       readCatalog(this.home, ks), this.userTags.list(), readHarnessNativeLinks(this.home), readMarketAdoptedIds(this.home),
     ]);
     const tools = resources.filter((r): r is Skill | Mcp => r.kind === "skill" || r.kind === "mcp");
     const all = tools.map((r) => item(r, this.userTags.forResource(r, userTags), links, adopted));
-    const tags = p.tagIds === undefined ? [] : tagNames(p.tagIds);
-    const filtered = all.filter((r) => tags.every((tag) => r.userTags.includes(tag)));
-    const start = Number(p.cursor ?? 0),
-      limit = Math.min(200, Math.max(1, Number(p.limit ?? 100)));
-    if (!Number.isSafeInteger(start) || start < 0 || !Number.isSafeInteger(limit))
-      throw invalidArgument("Invalid page.");
-    return {
-      collection: p.collection,
-      items: filtered.slice(start, start + limit),
-      ...facets(all),
-      nextCursor: start + limit < filtered.length ? String(start + limit) : null,
-      errors,
+    const now = performance.now();
+    const snapshot: CatalogSnapshot = {
+      version, query, expiresAt: now + 10_000, ...facets(all), errors,
+      items: all.filter((r) => tags.every((tag) => r.userTags.includes(tag))),
     };
+    if (start + limit >= snapshot.items.length || version !== this.catalogVersion || this.catalogWrites) return page(snapshot);
+    for (const [key, entry] of this.snapshots) if (entry.expiresAt <= now) this.snapshots.delete(key);
+    if (this.snapshots.size >= 8) this.snapshots.delete(this.snapshots.keys().next().value!);
+    const snapshotToken = randomUUID();
+    this.snapshots.set(snapshotToken, snapshot);
+    return page(snapshot, snapshotToken);
   }
   async detail(p: Document) {
     const r = await readResource(this.home, kind(p.collection), checkId(p.id));
@@ -694,6 +734,22 @@ export class OpenLibrary {
   private async marketSkillDocument(skill: Skill) {
     const document = { files: await readMarketSkillFiles(skill) };
     return { document, revision: configDigest({ document, metadata: skill.document }) };
+  }
+
+  async marketExists(kind: "skill" | "mcp", ids: readonly string[]) {
+    const directory = join(this.home, directories[kind]);
+    const dir = await lstat(directory).catch(missingEntry);
+    if (dir && !dir.isDirectory()) throw failedPrecondition("Expected a tool resource directory.");
+    const exists = async (id: string) => {
+      if (!dir) return false;
+      if (kind === "mcp") return Boolean((await lstat(join(directory, id + ".json")).catch(missingEntry))?.isFile());
+      const current = () => stat(join(directory, id)).catch(missingEntry);
+      if ((await current())?.isDirectory()) return true;
+      // Skill replacement moves the old directory aside before publishing the new one.
+      return Boolean((await lstat(join(directory, ".hikoo-previous-" + id)).catch(missingEntry))?.isDirectory() ||
+        (await current())?.isDirectory());
+    };
+    return { exists: Object.fromEntries(await Promise.all([...new Set(ids)].map(async id => [id, await exists(id)] as const))) };
   }
 
   async marketExportSkill(id: string) {

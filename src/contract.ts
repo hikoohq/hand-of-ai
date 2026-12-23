@@ -93,6 +93,7 @@ export interface ListResult {
   availableTags: TagRecord[];
   availableUserTags: string[];
   nextCursor: string | null;
+  snapshotToken?: string;
   errors?: CatalogErrorEntry[];
 }
 

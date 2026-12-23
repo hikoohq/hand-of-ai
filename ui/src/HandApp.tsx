@@ -60,24 +60,50 @@ const KIND_FOR_TAB: Partial<Record<HandTabId, ResourceKind>> = {
   combinations: "combination",
 };
 
-async function fetchAllItems(
+export const HAND_LIST_PAGE_LIMIT = 200;
+export const HAND_LIST_MAX_PAGES = 50;
+export const HAND_LIST_MAX_SNAPSHOT_RETRIES = 2;
+
+export async function fetchAllItems(
   invoke: <T>(method: string, params?: Record<string, unknown>) => Promise<T>,
   collection: string,
-): Promise<{ items: CatalogItem[]; errors: CatalogErrorEntry[] }> {
-  const items: CatalogItem[] = [];
-  let errors: CatalogErrorEntry[] = [];
-  let cursor: string | null = null;
-  for (let page = 0; page < 50; page += 1) {
-    const res: Partial<ListResult> = await invoke("tooling.items.list", {
-      collection,
-      ...(cursor ? { cursor } : {}),
-    });
-    if (res.items?.length) items.push(...res.items);
-    if (page === 0 && res.errors?.length) errors = res.errors;
-    if (!res.nextCursor) break;
-    cursor = res.nextCursor;
+): Promise<{ items: CatalogItem[]; errors: CatalogErrorEntry[]; truncated: boolean }> {
+  for (let attempt = 0; attempt <= HAND_LIST_MAX_SNAPSHOT_RETRIES; attempt += 1) {
+    const items: CatalogItem[] = [];
+    let errors: CatalogErrorEntry[] = [];
+    let cursor: string | null = null;
+    let snapshotToken: string | undefined;
+    let truncated = false;
+    let restartFromPageZero = false;
+    for (let page = 0; page < HAND_LIST_MAX_PAGES; page += 1) {
+      const res: Partial<ListResult> & { snapshotToken?: string } = await invoke("tooling.items.list", {
+        collection,
+        limit: HAND_LIST_PAGE_LIMIT,
+        ...(cursor ? { cursor } : {}),
+        ...(page > 0 && snapshotToken ? { snapshotToken } : {}),
+      });
+      const returnedToken = typeof res.snapshotToken === "string" && res.snapshotToken ? res.snapshotToken : undefined;
+      if (page > 0 && snapshotToken && returnedToken !== snapshotToken && attempt < HAND_LIST_MAX_SNAPSHOT_RETRIES) {
+        restartFromPageZero = true;
+        break;
+      }
+      if (res.items?.length) items.push(...res.items);
+      if (page === 0 && res.errors?.length) errors = res.errors;
+      snapshotToken = returnedToken;
+      if (!res.nextCursor) {
+        truncated = false;
+        break;
+      }
+      cursor = res.nextCursor;
+      if (page === HAND_LIST_MAX_PAGES - 1) {
+        truncated = true;
+      }
+    }
+    if (!restartFromPageZero) {
+      return { items, errors, truncated };
+    }
   }
-  return { items, errors };
+  return { items: [], errors: [], truncated: false };
 }
 
 export interface HandOpenDataChangedPayload {
@@ -307,6 +333,20 @@ function HandAppInner() {
           ...(mcpSettled.status === "fulfilled" ? mcpSettled.value.errors : []),
           ...(comboSettled.status === "fulfilled" ? (comboSettled.value.errors ?? []) : []),
         ]);
+        const truncatedKinds: string[] = [];
+        if (skillSettled.status === "fulfilled" && skillSettled.value.truncated) truncatedKinds.push("Skill");
+        if (mcpSettled.status === "fulfilled" && mcpSettled.value.truncated) truncatedKinds.push("MCP");
+        if (truncatedKinds.length > 0) {
+          toast.push({
+            id: "hand-list-truncated",
+            tone: "warn",
+            text: t(
+              "hand.list.truncatedWarn",
+              "{kinds} 条目超过单次加载上限（{limit} 条），仅展示前 {limit} 条；请通过搜索或筛选缩小范围。",
+              { kinds: truncatedKinds.join(" / "), limit: HAND_LIST_PAGE_LIMIT * HAND_LIST_MAX_PAGES },
+            ),
+          });
+        }
         if (loadFailures.length > 0) {
           const message = loadFailures.join("；");
           if (options.throwOnError) throw new Error(message);

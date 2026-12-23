@@ -26,9 +26,11 @@
         "tooling.consumers.targets",
         "tooling.consumers.layers",
         "tooling.consumers.find",
+        "market.skills.exists",
         "market.skills.export",
         "market.skills.apply",
         "market.skills.delete",
+        "market.mcps.exists",
         "market.mcps.export",
         "market.mcps.apply",
         "market.mcp.delete"

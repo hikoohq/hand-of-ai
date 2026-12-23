@@ -642,6 +642,10 @@ const HAND_MESSAGES: MessageBundle = {
   "hand.secrets.stageVault": { "zh-CN": "暂存密钥", en: "Stage Secret" },
   "hand.combo.expandItem": { "zh-CN": "展开 {name}", en: "Expand {name}" },
   "hand.combo.collapseItem": { "zh-CN": "收起 {name}", en: "Collapse {name}" },
+  "hand.list.truncatedWarn": {
+    "zh-CN": "{kinds} 条目超过单次加载上限（{limit} 条），仅展示前 {limit} 条；请通过搜索或筛选缩小范围。",
+    en: "{kinds} exceeded the single-load limit ({limit} items). Showing the first {limit}; use search or filters to narrow results.",
+  },
 
   // Wave 1 polish: #41 Built-in MCP detail pane, #49 command split & preview error, #50 delete copy, #54 URL validation, #90 inspect sync, #94 target refresh
   "hand.builtinMcp.detailOverview": { "zh-CN": "内置服务概览", en: "Built-in Server Overview" },

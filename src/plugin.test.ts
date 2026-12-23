@@ -26,6 +26,7 @@ async function setup(t: TestContext, core: (call: CoreCall, home: string) => unk
   t.after(() => rm(home, { recursive: true, force: true }));
   const calls: CoreCall[] = [], tagWrites: CoreCall[] = [];
   const tagStore: UserTagsStoreFile = { specVersion: "1", items: {} };
+  const change = new Set<(payload: unknown) => void>();
   const { methods } = await createHandOfAiPlugin().activate({
     pluginId: PLUGIN_ID, homeDir: home,
     dataDir: join(home, ".data"), cacheDir: join(home, ".cache"), configDir: join(home, ".config"),
@@ -51,13 +52,109 @@ async function setup(t: TestContext, core: (call: CoreCall, home: string) => unk
         return result as T;
       },
       listCapabilities: () => [], listCapabilityProviders: () => [],
-      emitEvent() {}, onEvent: () => () => undefined,
+      emitEvent() {}, onEvent(topic, listener) {
+        if (topic === "opendata.changed") change.add(listener);
+        return () => { change.delete(listener); };
+      },
     },
   });
   const ui = async <T = unknown>(method: string, params: Params) => (await methods!["ui." + method](params, ownUi)) as T;
   const list = (collection: string, tagIds?: string[]) => methods!["tooling.items.list"]({ collection, tagIds }, externalPlugin) as Promise<ListResult>;
-  return { home, methods: methods!, ui, list, calls, tagStore, tagWrites };
+  return { home, methods: methods!, ui, list, calls, tagStore, tagWrites, notify: (kind?: string) => {
+    for (const listener of change) listener({ kind });
+  } };
 }
+
+test("501 tools reuse one catalog scan across three pages and invalidate old tokens", async t => {
+  let reads = 0, now = 0;
+  const f = await setup(t, ({ method }) => { if (method === "tags.list") reads++; return true; });
+  t.mock.method(performance, "now", () => now);
+  const directory = join(f.home, "mcp");
+  await mkdir(directory);
+  const ids = Array.from({ length: 501 }, (_, i) => `tool-${String(i).padStart(3, "0")}`);
+  for (let start = 0; start < ids.length; start += 32) await Promise.all(ids.slice(start, start + 32).map(id =>
+    writeFile(join(directory, id + ".json"), JSON.stringify({ specVersion: "1", id, name: id, command: "fixture" }))));
+  const page = (input: Params = {}) => f.methods["tooling.items.list"]({ collection: COLLECTIONS.MCP, ...input }, externalPlugin) as Promise<ListResult>;
+  let cursor: string | null = null;
+  do { ({ nextCursor: cursor } = await page({ cursor })); } while (cursor !== null);
+  assert.equal(reads, 6);
+  t.diagnostic(`without token, catalog reads for 501 entries: ${reads}`);
+  reads = 0;
+  const first = await page({ limit: 200 });
+  assert.ok(first.snapshotToken);
+  const next = (previous: ListResult) => page({ cursor: previous.nextCursor, snapshotToken: previous.snapshotToken, limit: 200 });
+  const second = await next(first), third = await next(second);
+  assert.deepEqual([first, second, third].flatMap(row => row.items.map(item => item.id)), ids);
+  assert.deepEqual([first.nextCursor, second.nextCursor, third.nextCursor], ["200", "400", null]);
+  assert.equal(third.snapshotToken, first.snapshotToken);
+  assert.equal(reads, 1);
+  t.diagnostic(`with token, catalog reads for 501 entries: ${reads}`);
+
+  const [retained] = first.items;
+  retained.title = "caller mutation";
+  assert.equal((await page({ cursor: "1", snapshotToken: first.snapshotToken })).items[0].title, ids[1]);
+  await f.ui("userTags.save", { collection: COLLECTIONS.MCP, id: ids[200], tags: ["changed"] });
+  const afterTag = await next(first);
+  assert.notEqual(afterTag.snapshotToken, first.snapshotToken);
+  assert.deepEqual(afterTag.items[0].userTags, ["changed"]);
+  await writeResource(f.home, "mcp", ids[400], { name: "External update", command: "fixture" });
+  f.notify("mcp");
+  const afterEvent = await next(afterTag);
+  assert.equal(afterEvent.items[0].title, "External update");
+  assert.notEqual(afterEvent.snapshotToken, first.snapshotToken);
+
+  const beforeRefresh = await page({ limit: 200 });
+  f.notify();
+  const timed = await next(beforeRefresh);
+  assert.notEqual(timed.snapshotToken, beforeRefresh.snapshotToken);
+  now = 10_000;
+  assert.notEqual((await next(timed)).snapshotToken, timed.snapshotToken);
+  const pinned = await page({ limit: 200 });
+  for (let i = 0; i < 8; i++) await page({ limit: 200 });
+  assert.notEqual((await next(pinned)).snapshotToken, pinned.snapshotToken);
+});
+
+test("market tool existence stays outside a blocked write and checks only resource locations", { timeout: 2_000 }, async t => {
+  let entered!: () => void, release!: () => void;
+  const blocked = new Promise<void>(resolve => { entered = resolve; });
+  const waiting = new Promise<void>(resolve => { release = resolve; });
+  t.after(() => release());
+  const f = await setup(t, async ({ method }) => {
+    if (method === "tags.set") { entered(); await waiting; }
+    return true;
+  });
+  await mkdir(join(f.home, "skills", ".hikoo-previous-previous"), { recursive: true });
+  await mkdir(join(f.home, "native"));
+  await symlink(join(f.home, "native"), join(f.home, "skills", "linked"), "dir");
+  await writeResource(f.home, "mcp", "present", { command: "fixture" });
+  const market = { callerKind: "plugin", callerId: "hikoo.market", callerPrivileges: ["market"] } as const;
+  const skills = f.methods["market.skills.exists"], mcps = f.methods["market.mcps.exists"];
+  const saving = f.ui("skills.import", { id: "pending", content: "New tool", userTags: ["label"] });
+  try {
+    await blocked;
+    assert.deepEqual(await skills({ ids: ["linked", "previous", "missing", "linked"] }, market),
+      { exists: { linked: true, previous: true, missing: false } });
+    assert.deepEqual(await mcps({ ids: ["present", "missing"] }, market), { exists: { present: true, missing: false } });
+  } finally { release(); await saving; }
+  await assert.rejects(async () => skills({ ids: ["../outside"] }, market), { code: "INVALID_ARGUMENT" });
+  await assert.rejects(async () => skills({ ids: Array(501).fill("linked") }, market), { code: "INVALID_ARGUMENT" });
+  await assert.rejects(async () => skills({ ids: ["linked"] }, externalPlugin), { code: "FORBIDDEN" });
+  await assert.rejects(async () => f.methods["market.skills.export"]({ id: "linked" }, market), { code: "INVALID_ARGUMENT" });
+
+  const installed = ["market-a", "market-b"];
+  for (const id of installed) await f.ui("skills.import", {
+    id, files: { "SKILL.md": `---\nname: ${id}\n---\nInstructions.\n`, "notes.txt": "payload".repeat(64) },
+  });
+  let base64Bytes = 0;
+  for (const id of installed) {
+    const exported = await f.methods["market.skills.export"]({ id }, market) as { document: { files: Record<string, { contentBase64: string }> } };
+    base64Bytes += Object.values(exported.document.files).reduce((total, file) => total + Buffer.byteLength(file.contentBase64), 0);
+  }
+  const present = await skills({ ids: installed }, market);
+  assert.deepEqual(present, { exists: { "market-a": true, "market-b": true } });
+  assert.ok(base64Bytes > 0);
+  t.diagnostic(`two multi-file Skill exports vs existence lookup, Base64 bytes: ${base64Bytes}/0`);
+});
 test("Skills, MCPs and combinations support CRUD, tags and resolution", async (t) => {
   const { home, methods, ui, list, calls, tagWrites } = await setup(t, ({ method }) => method === "harnesses.unlinkNativeAsset" ? { removed: true } : true);
   const skill = { collection: COLLECTIONS.SKILLS, id: "review-skill" };
