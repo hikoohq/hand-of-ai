@@ -114,6 +114,56 @@ test("501 tools reuse one catalog scan across three pages and invalidate old tok
   assert.notEqual((await next(pinned)).snapshotToken, pinned.snapshotToken);
 });
 
+test("tool pages only publish a token from a stable scan and reject an unfinished write", { timeout: 5_000 }, async t => {
+  let scanned!: () => void, releaseScan!: () => void, writing!: () => void, releaseWrite!: () => void;
+  const scanEntered = new Promise<void>(resolve => { scanned = resolve; });
+  const scanWaiting = new Promise<void>(resolve => { releaseScan = resolve; });
+  const writeEntered = new Promise<void>(resolve => { writing = resolve; });
+  const writeWaiting = new Promise<void>(resolve => { releaseWrite = resolve; });
+  let scans = 0, afterRead: (() => void) | undefined;
+  const f = await setup(t, async ({ method }) => {
+    if (method === "tags.list") {
+      if (++scans === 1) { scanned(); await scanWaiting; }
+      afterRead?.();
+    }
+    if (method === "tags.set") { writing(); await writeWaiting; }
+    return true;
+  });
+  t.after(() => { releaseScan(); releaseWrite(); });
+  const collection = COLLECTIONS.MCP, install = (id: string) => writeResource(f.home, "mcp", id, { name: id, command: "fixture" });
+  const page = (input: Params = {}) => f.methods["tooling.items.list"]({ collection, limit: 1, ...input }, externalPlugin) as Promise<ListResult>;
+  await Promise.all([install("alpha"), install("charlie")]);
+  const reading = page();
+  await scanEntered;
+  try {
+    await install("bravo");
+    f.notify("mcp");
+  } finally { releaseScan(); }
+  const first = await reading;
+  const next = (prior: ListResult) => page({ cursor: prior.nextCursor, snapshotToken: prior.snapshotToken });
+  const second = await next(first), last = await next(second);
+  assert.ok(first.nextCursor && first.snapshotToken);
+  assert.deepEqual([second.snapshotToken, last.snapshotToken, last.nextCursor], [first.snapshotToken, first.snapshotToken, null]);
+  assert.deepEqual([first, second, last].flatMap(response => response.items.map(item => item.id)), ["alpha", "bravo", "charlie"]);
+  assert.equal(scans, 2);
+  t.diagnostic("One mid-scan invalidation, two scans, one token across all three pages");
+
+  const saved = f.ui("userTags.save", { collection, id: "alpha", tags: ["updated"] });
+  const conflict = { code: "CONFLICT", details: { code: "TOOL_CATALOG_CHANGED" } };
+  try {
+    await writeEntered;
+    await assert.rejects(() => next(first), conflict);
+    assert.equal(scans, 2);
+  } finally { releaseWrite(); await saved; }
+  const updated = await page();
+  assert.ok(updated.snapshotToken);
+  assert.notEqual(updated.snapshotToken, first.snapshotToken);
+  assert.deepEqual(updated.items[0].userTags, ["updated"]);
+  afterRead = () => f.notify("mcp");
+  await assert.rejects(() => page(), conflict);
+  assert.equal(scans, 6);
+});
+
 test("market tool existence stays outside a blocked write and checks only resource locations", { timeout: 2_000 }, async t => {
   let entered!: () => void, release!: () => void;
   const blocked = new Promise<void>(resolve => { entered = resolve; });
@@ -155,6 +205,25 @@ test("market tool existence stays outside a blocked write and checks only resour
   assert.ok(base64Bytes > 0);
   t.diagnostic(`two multi-file Skill exports vs existence lookup, Base64 bytes: ${base64Bytes}/0`);
 });
+
+test("market existence distinguishes missing resources from paths of the wrong type", async t => {
+  const f = await setup(t), skills = join(f.home, "skills"), mcps = join(f.home, "mcp");
+  const market = { callerKind: "plugin", callerId: "hikoo.market", callerPrivileges: ["market"] } as const;
+  const check = (kind: "skills" | "mcps", ids: string[]) => f.methods[`market.${kind}.exists`]({ ids }, market);
+  const file = join(skills, "file");
+  await Promise.all([mkdir(skills), mkdir(mcps)]);
+  await Promise.all([writeFile(file, ""), mkdir(join(mcps, "directory.json")), writeFile(join(skills, ".hikoo-previous-backup"), "")]);
+  await Promise.all([
+    symlink(file, join(mcps, "link.json"), "file"),
+    symlink(file, join(skills, "file-link"), "file"),
+    symlink(join(f.home, "unavailable-native"), join(skills, "dangling"), "dir"),
+  ]);
+  for (const [kind, ids] of [["skills", ["file", "file-link", "dangling", "backup"]], ["mcps", ["directory", "link"]]] as const) {
+    for (const id of ids) await assert.rejects(async () => check(kind, ["missing", id]), { code: "FAILED_PRECONDITION" });
+    assert.deepEqual(await check(kind, ["missing"]), { exists: { missing: false } });
+  }
+});
+
 test("Skills, MCPs and combinations support CRUD, tags and resolution", async (t) => {
   const { home, methods, ui, list, calls, tagWrites } = await setup(t, ({ method }) => method === "harnesses.unlinkNativeAsset" ? { removed: true } : true);
   const skill = { collection: COLLECTIONS.SKILLS, id: "review-skill" };

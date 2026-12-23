@@ -311,7 +311,6 @@ export class OpenLibrary {
     const start = Number(p.cursor ?? 0), limit = Math.min(200, Math.max(1, Number(p.limit ?? 100)));
     if (!Number.isSafeInteger(start) || start < 0 || !Number.isSafeInteger(limit)) throw invalidArgument("Invalid page.");
     const query = JSON.stringify([collection, tags]);
-    const version = this.catalogVersion;
     const token = start > 0 && typeof p.snapshotToken === "string" ? p.snapshotToken : undefined;
     const page = ({ items, availableTags, availableUserTags, errors }: CatalogSnapshot, snapshotToken?: string): ListResult => ({
       collection, items: structuredClone(items.slice(start, start + limit)),
@@ -320,24 +319,29 @@ export class OpenLibrary {
       ...(snapshotToken !== undefined && { snapshotToken }),
     });
     const cached = token === undefined ? undefined : this.snapshots.get(token);
-    if (cached?.version === version && cached.query === query && cached.expiresAt > performance.now()) return page(cached, token);
+    if (cached?.version === this.catalogVersion && cached.query === query && cached.expiresAt > performance.now()) return page(cached, token);
 
-    const [{ resources, errors }, userTags, links, adopted] = await Promise.all([
-      readCatalog(this.home, ks), this.userTags.list(), readHarnessNativeLinks(this.home), readMarketAdoptedIds(this.home),
-    ]);
-    const tools = resources.filter((r): r is Skill | Mcp => r.kind === "skill" || r.kind === "mcp");
-    const all = tools.map((r) => item(r, this.userTags.forResource(r, userTags), links, adopted));
-    const now = performance.now();
-    const snapshot: CatalogSnapshot = {
-      version, query, expiresAt: now + 10_000, ...facets(all), errors,
-      items: all.filter((r) => tags.every((tag) => r.userTags.includes(tag))),
-    };
-    if (start + limit >= snapshot.items.length || version !== this.catalogVersion || this.catalogWrites) return page(snapshot);
-    for (const [key, entry] of this.snapshots) if (entry.expiresAt <= now) this.snapshots.delete(key);
-    if (this.snapshots.size >= 8) this.snapshots.delete(this.snapshots.keys().next().value!);
-    const snapshotToken = randomUUID();
-    this.snapshots.set(snapshotToken, snapshot);
-    return page(snapshot, snapshotToken);
+    for (let attempt = 0; attempt < 3 && !this.catalogWrites; attempt++) {
+      const version = this.catalogVersion;
+      const [{ resources, errors }, userTags, links, adopted] = await Promise.all([
+        readCatalog(this.home, ks), this.userTags.list(), readHarnessNativeLinks(this.home), readMarketAdoptedIds(this.home),
+      ]);
+      if (version !== this.catalogVersion) continue;
+      const tools = resources.filter((r): r is Skill | Mcp => r.kind === "skill" || r.kind === "mcp");
+      const all = tools.map((r) => item(r, this.userTags.forResource(r, userTags), links, adopted));
+      const now = performance.now();
+      const snapshot: CatalogSnapshot = {
+        version, query, expiresAt: now + 10_000, ...facets(all), errors,
+        items: all.filter((r) => tags.every((tag) => r.userTags.includes(tag))),
+      };
+      if (start + limit >= snapshot.items.length) return page(snapshot);
+      for (const [key, entry] of this.snapshots) if (entry.expiresAt <= now) this.snapshots.delete(key);
+      if (this.snapshots.size >= 8) this.snapshots.delete(this.snapshots.keys().next().value!);
+      const snapshotToken = randomUUID();
+      this.snapshots.set(snapshotToken, snapshot);
+      return page(snapshot, snapshotToken);
+    }
+    throw conflict("工具目录正在变更，请重试。", { code: "TOOL_CATALOG_CHANGED" });
   }
   async detail(p: Document) {
     const r = await readResource(this.home, kind(p.collection), checkId(p.id));
@@ -742,12 +746,21 @@ export class OpenLibrary {
     if (dir && !dir.isDirectory()) throw failedPrecondition("Expected a tool resource directory.");
     const exists = async (id: string) => {
       if (!dir) return false;
-      if (kind === "mcp") return Boolean((await lstat(join(directory, id + ".json")).catch(missingEntry))?.isFile());
-      const current = () => stat(join(directory, id)).catch(missingEntry);
-      if ((await current())?.isDirectory()) return true;
+      if (kind === "mcp") {
+        const entry = await lstat(join(directory, id + ".json")).catch(missingEntry);
+        if (!entry) return false;
+        if (!entry.isFile()) throw failedPrecondition("Expected a regular MCP resource file.", { id });
+        return true;
+      }
+      const hasSkillDirectory = async (name: string) => {
+        const path = join(directory, name), entry = await lstat(path).catch(missingEntry);
+        if (!entry) return false;
+        const resolved = entry.isSymbolicLink() ? await stat(path).catch(missingEntry) : entry;
+        if (!resolved?.isDirectory()) throw failedPrecondition("Expected an available Skill resource directory.", { id });
+        return true;
+      };
       // Skill replacement moves the old directory aside before publishing the new one.
-      return Boolean((await lstat(join(directory, ".hikoo-previous-" + id)).catch(missingEntry))?.isDirectory() ||
-        (await current())?.isDirectory());
+      return await hasSkillDirectory(id) || await hasSkillDirectory(".hikoo-previous-" + id) || await hasSkillDirectory(id);
     };
     return { exists: Object.fromEntries(await Promise.all([...new Set(ids)].map(async id => [id, await exists(id)] as const))) };
   }

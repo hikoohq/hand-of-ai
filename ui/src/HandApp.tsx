@@ -64,6 +64,18 @@ export const HAND_LIST_PAGE_LIMIT = 200;
 export const HAND_LIST_MAX_PAGES = 50;
 export const HAND_LIST_MAX_SNAPSHOT_RETRIES = 2;
 
+function isToolCatalogChangedConflict(err: unknown): boolean {
+  if (!err || typeof err !== "object") return false;
+  const rec = err as { code?: unknown; details?: { code?: unknown } | unknown; message?: unknown };
+  const detailCode =
+    rec.details && typeof rec.details === "object" ? (rec.details as { code?: unknown }).code : undefined;
+  if (detailCode === "TOOL_CATALOG_CHANGED") return true;
+  if (rec.code === "CONFLICT" && typeof rec.message === "string" && rec.message.includes("TOOL_CATALOG_CHANGED")) {
+    return true;
+  }
+  return false;
+}
+
 export async function fetchAllItems(
   invoke: <T>(method: string, params?: Record<string, unknown>) => Promise<T>,
   collection: string,
@@ -76,20 +88,34 @@ export async function fetchAllItems(
     let truncated = false;
     let restartFromPageZero = false;
     for (let page = 0; page < HAND_LIST_MAX_PAGES; page += 1) {
-      const res: Partial<ListResult> & { snapshotToken?: string } = await invoke("tooling.items.list", {
-        collection,
-        limit: HAND_LIST_PAGE_LIMIT,
-        ...(cursor ? { cursor } : {}),
-        ...(page > 0 && snapshotToken ? { snapshotToken } : {}),
-      });
+      let res: Partial<ListResult> & { snapshotToken?: string };
+      try {
+        res = await invoke("tooling.items.list", {
+          collection,
+          limit: HAND_LIST_PAGE_LIMIT,
+          ...(cursor ? { cursor } : {}),
+          ...(page > 0 && snapshotToken ? { snapshotToken } : {}),
+        });
+      } catch (err) {
+        if (isToolCatalogChangedConflict(err) && attempt < HAND_LIST_MAX_SNAPSHOT_RETRIES) {
+          restartFromPageZero = true;
+          break;
+        }
+        throw err;
+      }
       const returnedToken = typeof res.snapshotToken === "string" && res.snapshotToken ? res.snapshotToken : undefined;
-      if (page > 0 && snapshotToken && returnedToken !== snapshotToken && attempt < HAND_LIST_MAX_SNAPSHOT_RETRIES) {
+      if (page === 0) {
+        if (res.nextCursor && !returnedToken) {
+          restartFromPageZero = true;
+          break;
+        }
+        snapshotToken = returnedToken;
+      } else if (!snapshotToken || returnedToken !== snapshotToken) {
         restartFromPageZero = true;
         break;
       }
       if (res.items?.length) items.push(...res.items);
       if (page === 0 && res.errors?.length) errors = res.errors;
-      snapshotToken = returnedToken;
       if (!res.nextCursor) {
         truncated = false;
         break;
@@ -103,7 +129,7 @@ export async function fetchAllItems(
       return { items, errors, truncated };
     }
   }
-  return { items: [], errors: [], truncated: false };
+  throw new Error("Catalog changed continuously during pagination; unable to obtain a consistent snapshot.");
 }
 
 export interface HandOpenDataChangedPayload {
