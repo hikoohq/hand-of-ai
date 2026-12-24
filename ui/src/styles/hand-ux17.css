@@ -197,6 +197,12 @@
   border-top: 1px solid var(--sp-line);
 }
 
+/* A large tool library: rows further down are laid out when they come near the screen. */
+.hand-combo-item:nth-child(n + 40) {
+  content-visibility: auto;
+  contain-intrinsic-block-size: auto 34px;
+}
+
 .hand-combo-row {
   padding-inline: 10px;
   transition: background-color 140ms ease;

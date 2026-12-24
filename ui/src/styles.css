@@ -319,6 +319,11 @@ body {
   cursor: pointer;
 }
 
+.hand-check-item:nth-child(n + 40) {
+  content-visibility: auto;
+  contain-intrinsic-block-size: auto 18px;
+}
+
 .hand-check-item:hover {
   background: var(--sp-hover);
 }

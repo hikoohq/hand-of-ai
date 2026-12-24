@@ -43,6 +43,7 @@ import {
   readDanglingCombinationsFromError,
   suggestNonCollidingResourceId,
 } from "../resource-identity-model.js";
+import { ToolCheckRow } from "./ComboToolRow.js";
 import { DanglingCollisionDialog, type PendingDanglingCollision } from "./DanglingCollisionDialog.js";
 import { McpCwdField, McpStdioSplitBar } from "./McpCwdField.js";
 
@@ -1232,8 +1233,9 @@ export function CombinationFormPane({
   );
   const chosenSet = useMemo(() => new Set(chosen), [chosen]);
 
-  const toggleItem = (key: string, checked: boolean) => {
-    pageDraft.setDraft((prev) => ({
+  const { setDraft } = pageDraft;
+  const toggleItem = useCallback((key: string, checked: boolean) => {
+    setDraft((prev) => ({
       ...prev,
       chosen: checked
         ? prev.chosen.includes(key)
@@ -1241,7 +1243,7 @@ export function CombinationFormPane({
           : [...prev.chosen, key]
         : prev.chosen.filter((k) => k !== key),
     }));
-  };
+  }, [setDraft]);
 
   const comboNameError = submitAttempted && !name.trim() ? t("hand.val.nameRequired", "请输入名称。") : undefined;
   const validationIssues = useMemo<PageSaveValidationIssue[]>(() => {
@@ -1399,16 +1401,14 @@ export function CombinationFormPane({
                       {matchSkills.map((s) => {
                         const key = `tool-manager.skills|${s.id}`;
                         return (
-                          <label className="hand-check-item" key={key}>
-                            <input
-                              type="checkbox"
-                              value={key}
-                              checked={chosenSet.has(key)}
-                              onChange={(event) => toggleItem(key, event.target.checked)}
-                            />
-                            <span className="hand-check-title">{s.title}</span>
-                            <span className="hand-check-meta">{fieldOf(s, "targetId") || s.id}</span>
-                          </label>
+                          <ToolCheckRow
+                            key={key}
+                            value={key}
+                            title={s.title}
+                            meta={fieldOf(s, "targetId") || s.id}
+                            checked={chosenSet.has(key)}
+                            onToggle={toggleItem}
+                          />
                         );
                       })}
                     </>
@@ -1419,16 +1419,14 @@ export function CombinationFormPane({
                       {matchMcps.map((m) => {
                         const key = `tool-manager.mcp|${m.id}`;
                         return (
-                          <label className="hand-check-item" key={key}>
-                            <input
-                              type="checkbox"
-                              value={key}
-                              checked={chosenSet.has(key)}
-                              onChange={(event) => toggleItem(key, event.target.checked)}
-                            />
-                            <span className="hand-check-title">{m.title}</span>
-                            <span className="hand-check-meta">{fieldOf(m, "transport") || m.id}</span>
-                          </label>
+                          <ToolCheckRow
+                            key={key}
+                            value={key}
+                            title={m.title}
+                            meta={fieldOf(m, "transport") || m.id}
+                            checked={chosenSet.has(key)}
+                            onToggle={toggleItem}
+                          />
                         );
                       })}
                     </>
@@ -1441,16 +1439,14 @@ export function CombinationFormPane({
                       {unavailable.map((u) => {
                         const key = `${u.collection}|${u.id}`;
                         return (
-                          <label className="hand-check-item" key={key}>
-                            <input
-                              type="checkbox"
-                              value={key}
-                              checked={chosenSet.has(key)}
-                              onChange={(event) => toggleItem(key, event.target.checked)}
-                            />
-                            <span className="hand-check-title">{u.id}</span>
-                            <span className="hand-check-meta">{t("hand.form.comboNotInstalled", "当前未安装")}</span>
-                          </label>
+                          <ToolCheckRow
+                            key={key}
+                            value={key}
+                            title={u.id}
+                            meta={t("hand.form.comboNotInstalled", "当前未安装")}
+                            checked={chosenSet.has(key)}
+                            onToggle={toggleItem}
+                          />
                         );
                       })}
                     </>
