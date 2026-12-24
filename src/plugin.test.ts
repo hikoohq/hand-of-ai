@@ -1,7 +1,7 @@
 import { test, type TestContext } from "node:test";
 import { strict as assert } from "node:assert";
 import { promises as fs, realpathSync } from "node:fs";
-import { lstat, mkdir, mkdtemp, readdir, readFile, rm, symlink, unlink, writeFile } from "node:fs/promises";
+import { lstat, mkdir, mkdtemp, readdir, readFile, readlink, realpath, rm, symlink, unlink, writeFile } from "node:fs/promises";
 import { syncBuiltinESMExports } from "node:module";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -619,7 +619,96 @@ test("CA-01 saving Skill text and metadata preserves local excluded files byte f
   for (const [file, bytes] of files) assert.deepEqual(await readFile(join(active, file)), bytes, file);
 });
 
-test("CA-01 a preservation error aborts the Skill swap before tags or files change", async t => {
+test("B02 a Skill save preserves Git writes made while the tags RPC is waiting", { timeout: 5_000 }, async t => {
+  let entered!: () => void, release!: () => void;
+  const tagging = new Promise<void>(resolve => { entered = resolve; });
+  const blocked = new Promise<void>(resolve => { release = resolve; });
+  t.signal.addEventListener("abort", release, { once: true });
+  const { home, ui } = await setup(t, async ({ method }) => {
+    if (method === "tags.set") { entered(); await blocked; }
+  });
+  const id = "skill-git", git = join(home, "skills", id, ".git");
+  await ui("skills.save", { id, create: true, name: "Original", content: "Original body" });
+  await mkdir(git);
+  await writeFile(join(git, "HEAD"), "ref: refs/heads/original\n");
+  const saving = ui("skills.save", { id, content: "Edited body", userTags: ["edited"] });
+  try {
+    await Promise.race([tagging, saving.then(() => assert.fail("Save returned before the tags RPC"))]);
+    await writeFile(join(git, "HEAD"), "ref: refs/heads/updated\n");
+    await writeFile(join(git, "ORIG_HEAD"), "original-head\n");
+  } finally {
+    release();
+    await saving;
+  }
+  const head = await readFile(join(git, "HEAD"), "utf8");
+  const original = await readFile(join(git, "ORIG_HEAD"), "utf8").catch((error: NodeJS.ErrnoException) => {
+    if (error.code !== "ENOENT") throw error;
+    return null;
+  });
+  t.diagnostic(`Git after save: HEAD=${head.trim()}, ORIG_HEAD=${original?.trim() ?? "missing"}`);
+  assert.deepEqual([head, original], ["ref: refs/heads/updated\n", "original-head\n"]);
+  assert.match(await readFile(join(git, "..", "SKILL.md"), "utf8"), /Edited body$/);
+});
+
+test("B03 saving a Skill preserves in-root links to locally excluded files", async t => {
+  const { home, ui } = await setup(t);
+  const id = "skill-local-links", active = join(home, "skills", id);
+  await ui("skills.save", { id, create: true, name: "Original", content: "Original body" });
+  const target = join(active, ".env.local"), settings = join(active, "local-settings");
+  const nested = join(active, "helpers", "settings");
+  const bytes = Buffer.from("LOCAL=fixture\r\n");
+  await mkdir(dirname(nested));
+  await writeFile(target, bytes);
+  await symlink(".env.local", settings, "file");
+  await symlink(target, nested, "file");
+
+  await ui("skills.save", { id, content: "Edited body" });
+  assert.equal(await readlink(settings), ".env.local");
+  assert.equal((await lstat(nested)).isSymbolicLink(), true);
+  assert.equal(await realpath(nested), await realpath(target));
+  assert.deepEqual(await readFile(settings), bytes);
+  assert.deepEqual(await readFile(nested), bytes);
+});
+
+test("B03 an escaping link added during the tags RPC aborts the Skill exchange", async t => {
+  const id = "skill-link-escape";
+  const { home, ui, tagStore } = await setup(t, async ({ method, params }, home) => {
+    if (method === "tags.set" && Array.isArray(params.tags) && params.tags.includes("edited")) {
+      await symlink(join(home, ".env.outside"), join(home, "skills", id, "local-settings"), "file");
+    }
+  });
+  await ui("skills.save", { id, create: true, name: "Original", content: "Original body", userTags: ["original"] });
+  const entry = join(home, "skills", id, "SKILL.md"), outside = join(home, ".env.outside");
+  const original = await readFile(entry);
+  await writeFile(outside, "LOCAL=outside\n");
+  await assert.rejects(ui("skills.save", { id, content: "Edited body", userTags: ["edited"] }), {
+    code: "INVALID_ARGUMENT", details: { code: "SKILL_SYMLINK_ESCAPE", name: "local-settings" },
+  });
+  assert.deepEqual(await readFile(entry), original);
+  assert.equal(await readFile(outside, "utf8"), "LOCAL=outside\n");
+  assert.deepEqual(resolveResourceUserTags(tagStore, "skill", id), ["original"]);
+});
+
+test("B-2 replacing a Skill keeps new same-name files and preserves absent local entries", async t => {
+  const { home, ui } = await setup(t);
+  const id = "skill-reimport", active = join(home, "skills", id), source = join(home, "incoming");
+  await ui("skills.save", { id, create: true, name: "Original", content: "Original body" });
+  await writeFile(join(active, ".env.example"), "KEY=old\n");
+  await writeFile(join(active, ".env.local"), "LOCAL=keep\r\n");
+  await mkdir(source);
+  const content = "---\nname: Imported\ndescription: New body\n---\nImported body\n";
+  await writeFile(join(source, "SKILL.md"), content);
+  await writeFile(join(source, ".env.example"), "KEY=imported\n");
+  await ui("skills.update", { id, source: "directory", path: source });
+  assert.equal(await readFile(join(active, ".env.example"), "utf8"), "KEY=imported\n");
+  assert.equal(await readFile(join(active, ".env.local"), "utf8"), "LOCAL=keep\r\n");
+
+  await ui("skills.update", { id, files: { "SKILL.md": content, ".env.example": "KEY=from-files\n" } });
+  assert.equal(await readFile(join(active, ".env.example"), "utf8"), "KEY=from-files\n");
+  assert.equal(await readFile(join(active, ".env.local"), "utf8"), "LOCAL=keep\r\n");
+});
+
+test("CA-01 a preservation error restores Skill tags and aborts the swap", async t => {
   const { home, ui, tagWrites } = await setup(t);
   const id = "skill-retry", active = join(home, "skills", id), privateFile = join(active, "node_modules", "pkg", "index.js");
   await ui("skills.save", { id, create: true, name: "Original", content: "Original body", userTags: ["original"] });
@@ -640,7 +729,11 @@ test("CA-01 a preservation error aborts the Skill swap before tags or files chan
   const save = () => ui("skills.save", { id, name: "Edited", content: "Edited body", userTags: ["edited"] });
   try {
     await assert.rejects(save(), error => error === fail);
-    assert.equal(tagWrites.length, tagsBefore);
+    assert.deepEqual(tagWrites.slice(tagsBefore), [
+      { method: "tags.set", params: { kind: "skill", id, tags: ["edited"] } },
+      { method: "tags.set", params: { kind: "skill", id, tags: ["original"] } },
+    ]);
+    assert.deepEqual((await ui<InlineToolSkillDetail>("skills.get", { id })).userTags, ["original"]);
     assert.deepEqual(await readFile(join(active, "SKILL.md")), original);
     assert.deepEqual(await readFile(join(active, ".hikoo-skill.json")), metadata);
     assert.deepEqual(await readFile(privateFile), bytes);
@@ -652,6 +745,7 @@ test("CA-01 a preservation error aborts the Skill swap before tags or files chan
   await save();
   assert.deepEqual(await readFile(privateFile), bytes);
   assert.match(await readFile(join(active, "SKILL.md"), "utf8"), /Edited body$/);
+  assert.deepEqual((await ui<InlineToolSkillDetail>("skills.get", { id })).userTags, ["edited"]);
 });
 
 test("Market Skill uninstall archives private files and retains the active Skill when archiving fails", async t => {

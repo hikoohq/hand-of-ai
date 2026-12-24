@@ -500,9 +500,17 @@ export class OpenLibrary {
     };
     const tags = userTags;
     const prepareStage = prior || !replace || tags !== undefined ? async (stage: string) => {
-      if (prior) await preserveSkillEditFiles(prior, stage);
       if (!replace) await this.confirmDanglingCombinations("skill", id, p.confirmedCombinationIds);
+      const priorUserTags = prior && tags !== undefined ? await this.userTags.get(prior) : undefined;
       if (tags !== undefined) await this.userTags.set("skill", id, tags);
+      if (prior) await preserveSkillEditFiles(prior, stage).catch(async error => {
+        if (priorUserTags !== undefined) {
+          await this.userTags.set("skill", id, priorUserTags).catch(() => {
+            this.logger.warn("Could not restore Skill tags after a failed save.", { id });
+          });
+        }
+        throw error;
+      });
     } : undefined;
     return prior && "files" in source && p.files === undefined
       ? putSkillEdits(this.home, prior, metadata, source.files, prepareStage)

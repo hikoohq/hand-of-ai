@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { chmod, copyFile, cp, lstat, mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
+import { chmod, copyFile, cp, lstat, mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { dirname, join, relative, sep } from "node:path";
 import { failedPrecondition, invalidArgument } from "@hikoo-core/ai-law-contracts";
 import { marketPathParts, putSkill, readResource, removeResource, SKILL_FRONTMATTER_MAX_ALIASES, splitFrontmatter, type Document, type Skill } from "@hikoo-core/ai-scroll-spec";
@@ -14,16 +14,21 @@ const marketPrivate = (name: string) => {
   return lower === ".git" || lower === ".ds_store" || lower.startsWith(".hikoo-") || lower.startsWith(".env");
 };
 
+async function checkedSkillPath(root: string, name: string): Promise<string> {
+  const path = await realpath(join(root, name));
+  if (!isPathWithin(root, path)) {
+    throw invalidArgument(
+      `Skill 导入失败，文件「${name}」链接到了 Skill 目录之外。请移除该快捷方式/软链接，或把真实文件放进目录后重试。`,
+      { code: "SKILL_SYMLINK_ESCAPE", name },
+    );
+  }
+  return path;
+}
+
 async function skillFiles(root: string, skip = skipped) {
   const files: { name: string; path: string; mode: number }[] = [];
   async function visit(name: string, parents: string[]): Promise<void> {
-    const path = await realpath(join(root, name));
-    if (!isPathWithin(root, path)) {
-      throw invalidArgument(
-        `Skill 导入失败，文件「${name}」链接到了 Skill 目录之外。请移除该快捷方式/软链接，或把真实文件放进目录后重试。`,
-        { code: "SKILL_SYMLINK_ESCAPE", name },
-      );
-    }
+    const path = await checkedSkillPath(root, name);
     if (relative(root, path).split(sep).some(skip)) return;
     const info = await stat(path);
     if (info.isFile()) {
@@ -48,21 +53,42 @@ export async function readMarketSkillFiles(skill: Skill): Promise<MarketSkillFil
   } as const])));
 }
 
-async function preserveLocalSkillFiles(root: string, stage: string, preserve: (name: string) => boolean, isRoot = true) {
-  for (const entry of await readdir(root, { withFileTypes: true })) {
-    if (isRoot && entry.name === ".hikoo-skill.json") continue;
-    const from = join(root, entry.name), to = join(stage, entry.name);
-    if (preserve(entry.name)) {
-      await mkdir(stage, { recursive: true, mode: 0o700 });
+async function preserveLocalSkillFiles(root: string, stage: string, preserve: (name: string) => boolean, preservePrivateLinks = false) {
+  const gitEntries: string[] = [];
+  async function copy(name: string, linkTarget?: string) {
+    const from = join(root, name), to = join(stage, name);
+    const staged = await lstat(to).then(() => true, (error: NodeJS.ErrnoException) => {
+      if (error.code === "ENOENT") return false;
+      if (error.code === "ENOTDIR") return true;
+      throw error;
+    });
+    if (staged) return;
+    await mkdir(dirname(to), { recursive: true, mode: 0o700 });
+    if (linkTarget) {
+      const type = (await stat(linkTarget)).isDirectory() ? "dir" : "file";
+      await symlink(relative(dirname(from), linkTarget), to, type);
+    } else {
       await cp(from, to, { recursive: true, verbatimSymlinks: true, force: false, errorOnExist: true });
-    } else if (entry.isDirectory() && !skipped(entry.name)) {
-      await preserveLocalSkillFiles(from, to, preserve, false);
     }
   }
+  async function visit(dir: string): Promise<void> {
+    for (const entry of await readdir(join(root, dir), { withFileTypes: true })) {
+      if (!dir && entry.name === ".hikoo-skill.json") continue;
+      const name = join(dir, entry.name);
+      if (entry.name === ".git" && preserve(entry.name)) gitEntries.push(name);
+      else if (preservePrivateLinks && entry.isSymbolicLink() && !skipped(entry.name)) {
+        const target = await checkedSkillPath(root, name);
+        if (preserve(entry.name) || relative(root, target).split(sep).some(preserve)) await copy(name, target);
+      } else if (preserve(entry.name)) await copy(name);
+      else if (entry.isDirectory() && !skipped(entry.name)) await visit(name);
+    }
+  }
+  await visit("");
+  for (const name of gitEntries) await copy(name);
 }
 
 export function preserveSkillEditFiles(skill: Skill, stage: string) {
-  return preserveLocalSkillFiles(skill.root, stage, localEditPrivate);
+  return preserveLocalSkillFiles(skill.root, stage, localEditPrivate, true);
 }
 
 export async function putMarketSkill(home: string, id: string, files: MarketSkillFiles, metadata: Document, current?: Skill) {
