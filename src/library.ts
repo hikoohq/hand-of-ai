@@ -46,7 +46,7 @@ import {
   type ResolveResult,
   type ToolRef,
 } from "./contract.js";
-import { putMarketSkill, putSkillEdits, readMarketSkillFiles, removeMarketSkill, skillMarketExclusions, type MarketSkillFiles } from "./skill-files.js";
+import { preserveSkillEditFiles, putMarketSkill, putSkillEdits, readMarketSkillFiles, removeMarketSkill, skillMarketExclusions, type MarketSkillFiles } from "./skill-files.js";
 import { UserTagsClient } from "./user-tags-client.js";
 
 const kinds = {
@@ -499,7 +499,8 @@ export class OpenLibrary {
       targetId,
     };
     const tags = userTags;
-    const prepareStage = !replace || tags !== undefined ? async () => {
+    const prepareStage = prior || !replace || tags !== undefined ? async (stage: string) => {
+      if (prior) await preserveSkillEditFiles(prior, stage);
       if (!replace) await this.confirmDanglingCombinations("skill", id, p.confirmedCombinationIds);
       if (tags !== undefined) await this.userTags.set("skill", id, tags);
     } : undefined;

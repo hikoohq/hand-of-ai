@@ -7,6 +7,7 @@ import { isPathWithin } from "@hikoo-core/ai-tide-core";
 
 const excluded = new Set([".git", ".DS_Store", "node_modules", "__pycache__"]);
 const skipped = (name: string) => excluded.has(name) || (name.startsWith(".") && name.endsWith(".tmp"));
+const localEditPrivate = (name: string) => skipped(name) || name.toLowerCase().startsWith(".env");
 export const skillMarketExclusions = [".hikoo-*", ".DS_Store", ".git", ".env*"] as const;
 const marketPrivate = (name: string) => {
   const lower = name.toLowerCase();
@@ -47,17 +48,21 @@ export async function readMarketSkillFiles(skill: Skill): Promise<MarketSkillFil
   } as const])));
 }
 
-async function preserveLocalSkillFiles(root: string, stage: string, isRoot = true) {
+async function preserveLocalSkillFiles(root: string, stage: string, preserve: (name: string) => boolean, isRoot = true) {
   for (const entry of await readdir(root, { withFileTypes: true })) {
     if (isRoot && entry.name === ".hikoo-skill.json") continue;
     const from = join(root, entry.name), to = join(stage, entry.name);
-    if (marketPrivate(entry.name)) {
+    if (preserve(entry.name)) {
       await mkdir(stage, { recursive: true, mode: 0o700 });
       await cp(from, to, { recursive: true, verbatimSymlinks: true, force: false, errorOnExist: true });
     } else if (entry.isDirectory() && !skipped(entry.name)) {
-      await preserveLocalSkillFiles(from, to, false);
+      await preserveLocalSkillFiles(from, to, preserve, false);
     }
   }
+}
+
+export function preserveSkillEditFiles(skill: Skill, stage: string) {
+  return preserveLocalSkillFiles(skill.root, stage, localEditPrivate);
 }
 
 export async function putMarketSkill(home: string, id: string, files: MarketSkillFiles, metadata: Document, current?: Skill) {
@@ -79,7 +84,7 @@ export async function putMarketSkill(home: string, id: string, files: MarketSkil
     throw invalidArgument("SKILL.md frontmatter requires a name and description.");
   }
   return putSkill(home, id, { files: decoded }, metadata, current !== undefined,
-    current && (stage => preserveLocalSkillFiles(current.root, stage)));
+    current && (stage => preserveLocalSkillFiles(current.root, stage, marketPrivate)));
 }
 
 export async function removeMarketSkill(home: string, id: string) {
@@ -106,7 +111,7 @@ export async function putSkillEdits(
 ) {
   const stage = await mkdtemp(join(home, ".hikoo-skill-edit-"));
   try {
-    for (const { name, path, mode } of await skillFiles(skill.root)) {
+    for (const { name, path, mode } of await skillFiles(skill.root, localEditPrivate)) {
       const target = join(stage, name);
       await mkdir(dirname(target), { recursive: true, mode: 0o700 });
       await copyFile(path, target);
@@ -114,7 +119,7 @@ export async function putSkillEdits(
     }
     for (const [name, content] of Object.entries(files)) {
       const parts = marketPathParts(name);
-      if (parts.some(skipped)) throw invalidArgument("Invalid skill file: " + name);
+      if (parts.some(localEditPrivate)) throw invalidArgument("Invalid skill file: " + name);
       const target = join(stage, ...parts);
       await mkdir(dirname(target), { recursive: true, mode: 0o700 });
       await writeFile(target, content, { mode: 0o600 });

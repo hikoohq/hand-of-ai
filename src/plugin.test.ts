@@ -1,9 +1,10 @@
 import { test, type TestContext } from "node:test";
 import { strict as assert } from "node:assert";
-import { realpathSync } from "node:fs";
+import { promises as fs, realpathSync } from "node:fs";
 import { lstat, mkdir, mkdtemp, readdir, readFile, rm, symlink, unlink, writeFile } from "node:fs/promises";
+import { syncBuiltinESMExports } from "node:module";
 import { homedir, tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { DETAIL_CODES, failedPrecondition, MARKET_CAPABILITY, unavailable, type BuiltinMcpListResult, type InlineToolCombinationDetail,
   type InlineToolMcpDetail, type InlineToolSkillDetail, type UserTagKind, type UserTagsStoreFile } from "@hikoo-core/ai-law-contracts";
 import { harnessNativeLinksPath, removeResource, resolveResourceUserTags, userTagKey, writeGroup, writeResource, writeWorkspaceFile, type Selection } from "@hikoo-core/ai-scroll-spec";
@@ -592,6 +593,65 @@ test("Market installs reject dangling references and unreadable combination file
   });
   await assert.rejects(lstat(join(home, "skills", id)), { code: "ENOENT" });
   await assert.rejects(lstat(join(home, "mcp", id + ".json")), { code: "ENOENT" });
+});
+
+test("CA-01 saving Skill text and metadata preserves local excluded files byte for byte", async t => {
+  const { home, ui } = await setup(t);
+  const id = "skill-local", active = join(home, "skills", id);
+  await ui("skills.save", { id, create: true, name: "Original", content: "Original body" });
+  const files = [
+    [".git/HEAD", Buffer.from("ref: refs/heads/main\n")],
+    ["node_modules/pkg/index.js", Buffer.from("export {};\r\n")],
+    ["helpers/__pycache__/helper.pyc", Buffer.from([0, 1, 255, 10])],
+    ["helpers/.DS_Store", Buffer.from([255, 254, 0, 12])],
+    [".env.local", Buffer.from("KEY=fixture\r\n")],
+    ["helpers/.draft.tmp", Buffer.from("Local draft\n")],
+  ] as const;
+  for (const [file, bytes] of files) {
+    const path = join(active, file);
+    await mkdir(dirname(path), { recursive: true });
+    await writeFile(path, bytes);
+  }
+  await ui("skills.save", { id, name: "Edited", description: "Updated summary", content: "Updated body" });
+  const detail = await ui<InlineToolSkillDetail>("skills.get", { id });
+  assert.deepEqual([detail.name, detail.description], ["Edited", "Updated summary"]);
+  assert.match(detail.content, /Updated body$/);
+  for (const [file, bytes] of files) assert.deepEqual(await readFile(join(active, file)), bytes, file);
+});
+
+test("CA-01 a preservation error aborts the Skill swap before tags or files change", async t => {
+  const { home, ui, tagWrites } = await setup(t);
+  const id = "skill-retry", active = join(home, "skills", id), privateFile = join(active, "node_modules", "pkg", "index.js");
+  await ui("skills.save", { id, create: true, name: "Original", content: "Original body", userTags: ["original"] });
+  await mkdir(dirname(privateFile), { recursive: true });
+  const bytes = Buffer.from([0, 42, 128, 10]);
+  await writeFile(privateFile, bytes);
+  const original = await readFile(join(active, "SKILL.md"));
+  const metadata = await readFile(join(active, ".hikoo-skill.json"));
+  const tagsBefore = tagWrites.length;
+  const fail = Object.assign(new Error("fixture preservation failure"), { code: "EIO" });
+  const copy = fs.cp;
+  const from = join(realpathSync(active), "node_modules");
+  const mock = t.mock.method(fs, "cp", async (...args: Parameters<typeof copy>) => {
+    if (args[0] === from) throw fail;
+    return copy(...args);
+  });
+  syncBuiltinESMExports();
+  const save = () => ui("skills.save", { id, name: "Edited", content: "Edited body", userTags: ["edited"] });
+  try {
+    await assert.rejects(save(), error => error === fail);
+    assert.equal(tagWrites.length, tagsBefore);
+    assert.deepEqual(await readFile(join(active, "SKILL.md")), original);
+    assert.deepEqual(await readFile(join(active, ".hikoo-skill.json")), metadata);
+    assert.deepEqual(await readFile(privateFile), bytes);
+    assert.deepEqual(await readdir(join(home, "skills")), [id]);
+  } finally {
+    mock.mock.restore();
+    syncBuiltinESMExports();
+  }
+  await save();
+  assert.deepEqual(await readFile(privateFile), bytes);
+  assert.match(await readFile(join(active, "SKILL.md"), "utf8"), /Edited body$/);
 });
 
 test("Market Skill uninstall archives private files and retains the active Skill when archiving fails", async t => {
