@@ -1,10 +1,17 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { dirname, resolve } from "node:path";
 import { describe, it } from "node:test";
+import { fileURLToPath } from "node:url";
+import { i18n } from "@hikoo-core/ai-weaver-ui";
 import {
   clearStaleAutoFilledSkillFields,
   hasCommandWhitespace,
   splitStdioCommandLine,
 } from "../src/hand-validation.ts";
+import { t } from "../src/i18n.ts";
+
+const HAND_UI_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
 describe("hand-of-ai command and Skill form behavior", () => {
   it("#49 stdio command whitespace detection and one-click argument splitting work cleanly", () => {
@@ -60,5 +67,31 @@ describe("hand-of-ai command and Skill form behavior", () => {
     );
     assert.deepEqual(case4.patch, { name: "" });
     assert.equal("targetId" in case4.patch, false);
+  });
+
+  it("V18-57: resource load failure prefixes and separator localize cleanly in English without Chinese leaks", () => {
+    const prev = i18n.get();
+    try {
+      i18n.set("en");
+      const msg = [
+        t("hand.list.loadFailedItem", "{kind}：{error}", { kind: t("hand.kind.skill", "Skill"), error: "timeout" }),
+        t("hand.list.loadFailedItem", "{kind}：{error}", { kind: t("hand.kind.comboShort", "组合"), error: "boom" }),
+      ].join(t("hand.list.loadFailedSep", "；"));
+      assert.equal(msg, "Skill: timeout; Combo: boom");
+      assert.doesNotMatch(msg, /[\u4e00-\u9fff：；]/);
+
+      i18n.set("zh-CN");
+      const zhMsg = t("hand.list.loadFailedItem", "{kind}：{error}", {
+        kind: t("hand.kind.comboShort", "组合"),
+        error: "网络超时",
+      });
+      assert.equal(zhMsg, "组合：网络超时");
+
+      const handAppSrc = readFileSync(resolve(HAND_UI_ROOT, "src/HandApp.tsx"), "utf8");
+      assert.doesNotMatch(handAppSrc, /`组合：/);
+      assert.doesNotMatch(handAppSrc, /loadFailures\.join\("；"\)/);
+    } finally {
+      i18n.set(prev);
+    }
   });
 });

@@ -343,15 +343,30 @@ function HandAppInner() {
             ? builtinSettled.value.items
             : null;
         if (skillSettled.status === "rejected") {
-          loadFailures.push(`Skill：${errorText(skillSettled.reason)}`);
+          loadFailures.push(
+            t("hand.list.loadFailedItem", "{kind}：{error}", {
+              kind: t("hand.kind.skill", "Skill"),
+              error: errorText(skillSettled.reason),
+            }),
+          );
           rejectedReasons.push(skillSettled.reason);
         }
         if (mcpSettled.status === "rejected") {
-          loadFailures.push(`MCP：${errorText(mcpSettled.reason)}`);
+          loadFailures.push(
+            t("hand.list.loadFailedItem", "{kind}：{error}", {
+              kind: t("hand.kind.mcp", "MCP"),
+              error: errorText(mcpSettled.reason),
+            }),
+          );
           rejectedReasons.push(mcpSettled.reason);
         }
         if (comboSettled.status === "rejected") {
-          loadFailures.push(`组合：${errorText(comboSettled.reason)}`);
+          loadFailures.push(
+            t("hand.list.loadFailedItem", "{kind}：{error}", {
+              kind: t("hand.kind.comboShort", "组合"),
+              error: errorText(comboSettled.reason),
+            }),
+          );
           rejectedReasons.push(comboSettled.reason);
         }
         if (nextSkills) setSkills(nextSkills);
@@ -379,7 +394,7 @@ function HandAppInner() {
           });
         }
         if (loadFailures.length > 0) {
-          const message = loadFailures.join("；");
+          const message = loadFailures.join(t("hand.list.loadFailedSep", "；"));
           if (options.throwOnError) throw new Error(message);
           if (hasLoadedResourcesRef.current) {
             toast.push({ tone: "error", text: message });

@@ -116,6 +116,7 @@ async function loadResourceTabHarness() {
           "const Passthrough = (props) => ({ type: 'Passthrough', props });",
           "export const ActionableErrorNotice = Passthrough;",
           "export const Button = Passthrough;",
+          "export const DraftFlipGhost = Passthrough;",
           "export const EmptyState = Passthrough;",
           "export const FilterBar = Passthrough;",
           "export const ListDetailLayout = (props) => ({ type: 'ListDetailLayout', props });",
@@ -123,6 +124,8 @@ async function loadResourceTabHarness() {
           "export const PaperDraftCard = Passthrough;",
           "export const PopoverPortal = Passthrough;",
           "export const WorkbenchList = Passthrough;",
+          "export const isReducedMotionActive = () => true;",
+          "export const useDraftFlipMotion = () => ({ ghost: null, cardRef: { current: null }, capture: () => {} });",
         ].join("\n"),
         loader: "js",
       }));
