@@ -125,7 +125,7 @@ async function loadResourceTabHarness() {
           "export const PopoverPortal = Passthrough;",
           "export const WorkbenchList = Passthrough;",
           "export const isReducedMotionActive = () => true;",
-          "export const useDraftFlipMotion = () => ({ ghost: null, cardRef: { current: null }, capture: () => {} });",
+          "export const useDraftFlipMotion = () => ({ flipGhost: null, flipGhostRef: { current: null }, stageFlip: () => {}, clearPendingFlip: () => {}, resetFlip: () => {} });",
         ].join("\n"),
         loader: "js",
       }));
@@ -262,6 +262,7 @@ describe("PLG-09: Skill and Combination delete confirmation queries tooling.cons
       onReloadResources: async () => {},
       onJump: () => {},
       onOpenPublish: () => {},
+      onDirtyChange: () => {},
       onRequestConfirm: (req) => confirms.push(req),
     };
 
@@ -330,6 +331,7 @@ describe("PLG-09: Skill and Combination delete confirmation queries tooling.cons
       onReloadResources: async () => {},
       onJump: () => {},
       onOpenPublish: () => {},
+      onDirtyChange: () => {},
       onRequestConfirm: (req) => confirms.push(req),
     });
 
