@@ -296,7 +296,6 @@ export function reconcileMcpDraftAfterSave(
 }
 
 export function buildSkillFormPayload(params: {
-  existingId?: string;
   sourceMode: "directory" | "content";
   dirPath: string;
   name: string;
@@ -311,16 +310,6 @@ export function buildSkillFormPayload(params: {
     params.confirmedCombinationIds && params.confirmedCombinationIds.length > 0
       ? { confirmedCombinationIds: [...params.confirmedCombinationIds] }
       : {};
-  if (params.existingId) {
-    return {
-      id: params.existingId,
-      create: false,
-      source: "content",
-      ...(trimmedName ? { name: trimmedName } : {}),
-      ...(trimmedTarget ? { targetId: trimmedTarget } : {}),
-      content: params.content,
-    };
-  }
   if (params.sourceMode === "directory") {
     return {
       create: true,
@@ -344,7 +333,6 @@ export function buildSkillFormPayload(params: {
 }
 
 export function buildMcpFormPayload(params: {
-  existingId?: string;
   name: string;
   targetId: string;
   userTags: readonly string[];
@@ -361,10 +349,9 @@ export function buildMcpFormPayload(params: {
   const trimmedName = params.name.trim();
   const trimmedTarget = params.targetId.trim();
   const payload: Record<string, unknown> = {
-    ...(params.existingId ? { id: params.existingId } : {}),
     name: trimmedName,
     ...(trimmedTarget ? { targetId: trimmedTarget } : {}),
-    ...(!params.existingId && params.userTags.length > 0 ? { userTags: [...params.userTags] } : {}),
+    ...(params.userTags.length > 0 ? { userTags: [...params.userTags] } : {}),
     transport: params.transport,
     ...(params.confirmedCombinationIds && params.confirmedCombinationIds.length > 0
       ? { confirmedCombinationIds: [...params.confirmedCombinationIds] }
@@ -426,7 +413,6 @@ export function buildConsumerNavigatePayload(
 
 export function buildSkillFormValidationIssues(params: {
   idPrefix: string;
-  existing: boolean;
   sourceMode: "directory" | "content";
   dirPath: string;
   name: string;
@@ -436,16 +422,16 @@ export function buildSkillFormValidationIssues(params: {
   messages: { dirRequired: string; nameRequired: string; contentRequired: string };
 }): ValidationIssueItem[] {
   const list: ValidationIssueItem[] = [];
-  if (!params.existing && params.sourceMode === "directory" && !params.dirPath.trim()) {
+  if (params.sourceMode === "directory" && !params.dirPath.trim()) {
     list.push({ fieldId: `${params.idPrefix}-path`, label: params.labels.dir, message: params.messages.dirRequired });
   }
-  if ((params.existing || params.sourceMode === "content") && !params.name.trim()) {
+  if (params.sourceMode === "content" && !params.name.trim()) {
     list.push({ fieldId: `${params.idPrefix}-name`, label: params.labels.name, message: params.messages.nameRequired });
   }
   if (!params.idCheck.valid && params.idCheck.message) {
     list.push({ fieldId: `${params.idPrefix}-target`, label: params.labels.targetId, message: params.idCheck.message });
   }
-  if ((params.existing || params.sourceMode === "content") && !params.content.trim()) {
+  if (params.sourceMode === "content" && !params.content.trim()) {
     list.push({ fieldId: `${params.idPrefix}-content`, label: params.labels.content, message: params.messages.contentRequired });
   }
   return list;
@@ -486,30 +472,22 @@ export function buildMcpFormValidationIssues(params: {
 }
 
 export function buildComboFormPayload(params: {
-  existing?: Pick<CombinationRecord, "id" | "revision" | "items">;
   name: string;
   description: string;
   userTags: readonly string[];
   chosen: readonly string[];
 }): { payload: Record<string, unknown>; itemCount: number } {
-  const existingVersions = new Map(
-    (params.existing?.items ?? [])
-      .filter((item) => item.version)
-      .map((item) => [`${item.collection}|${item.id}`, item.version!]),
-  );
   const items = params.chosen.map((raw) => {
     const [collection, id] = raw.split("|");
-    const version = existingVersions.get(raw);
-    return version ? { collection, id, version } : { collection, id };
+    return { collection, id };
   });
   const trimmedDesc = params.description.trim();
   return {
     itemCount: items.length,
     payload: {
-      ...(params.existing ? { id: params.existing.id, expectedRevision: params.existing.revision } : {}),
       name: params.name.trim(),
       ...(trimmedDesc ? { description: trimmedDesc } : {}),
-      ...(!params.existing && params.userTags.length > 0 ? { userTags: [...params.userTags] } : {}),
+      ...(params.userTags.length > 0 ? { userTags: [...params.userTags] } : {}),
       items,
     },
   };

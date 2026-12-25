@@ -268,18 +268,6 @@ export function createHandOfAiPlugin(): PluginModule {
           input: idOnlySchema,
           handler: (p) => lib.updateCatalog(() => lib.remove("mcp", p.id)),
         }),
-        "ui.mcp.secrets.set": rpcMethod({
-          access: "ownUi",
-          serialize: true,
-          input: mcpSecretSchema.extend({ value: nonEmptyStringSchema }),
-          handler: (p) => callCore("mcp.secrets.set", { mcpId: p.id, key: p.key, value: p.value }),
-        }),
-        "ui.mcp.secrets.delete": rpcMethod({
-          access: "ownUi",
-          serialize: true,
-          input: mcpSecretSchema,
-          handler: (p) => callCore("mcp.secrets.delete", { mcpId: p.id, key: p.key }),
-        }),
         "ui.mcp.secrets.read": rpcMethod({
           access: "ownUi",
           serialize: true,
@@ -353,12 +341,6 @@ export function createHandOfAiPlugin(): PluginModule {
           handler: (p) => lib.updateCatalog(() => lib.remove("combination", p.id)),
         }),
         "ui.tags.save": rpcMethod({
-          access: "ownUi",
-          serialize: true,
-          input: tagsSaveSchema,
-          handler: (p) => lib.updateCatalog(() => lib.saveUserTags(p)),
-        }),
-        "ui.userTags.save": rpcMethod({
           access: "ownUi",
           serialize: true,
           input: tagsSaveSchema,

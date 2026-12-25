@@ -94,7 +94,7 @@ test("501 tools reuse one catalog scan across three pages and invalidate old tok
   const [retained] = first.items;
   retained.title = "caller mutation";
   assert.equal((await page({ cursor: "1", snapshotToken: first.snapshotToken })).items[0].title, ids[1]);
-  await f.ui("userTags.save", { collection: COLLECTIONS.MCP, id: ids[200], tags: ["changed"] });
+  await f.ui("tags.save", { collection: COLLECTIONS.MCP, id: ids[200], tags: ["changed"] });
   const afterTag = await next(first);
   assert.notEqual(afterTag.snapshotToken, first.snapshotToken);
   assert.deepEqual(afterTag.items[0].userTags, ["changed"]);
@@ -149,7 +149,7 @@ test("tool pages only publish a token from a stable scan and reject an unfinishe
   assert.equal(scans, 2);
   t.diagnostic("One mid-scan invalidation, two scans, one token across all three pages");
 
-  const saved = f.ui("userTags.save", { collection, id: "alpha", tags: ["updated"] });
+  const saved = f.ui("tags.save", { collection, id: "alpha", tags: ["updated"] });
   const conflict = { code: "CONFLICT", details: { code: "TOOL_CATALOG_CHANGED" } };
   try {
     await writeEntered;
@@ -237,7 +237,7 @@ test("Skills, MCPs and combinations support CRUD, tags and resolution", async (t
   await mkdir(join(home, "local"));
   await writeFile(harnessNativeLinksPath(home), JSON.stringify({ links: { skills: { [skill.id]: source } } }));
   const sidecar = join(source.sourcePath, ".hikoo-skill.json"), beforeTags = await readFile(sidecar, "utf8");
-  await ui("userTags.save", { ...skill, tags: ["dev", "qa"] });
+  await ui("tags.save", { ...skill, tags: ["dev", "qa"] });
   const [listed] = (await list(skill.collection)).items;
   assert.deepEqual([tagWrites[0]?.params.tags, listed.harnessSource, listed.tags.map(tag => tag.id)], [["initial"], source, ["dev", "qa"]]);
   assert.equal(await readFile(sidecar, "utf8"), beforeTags);
@@ -466,7 +466,10 @@ test("the combined Skill save stages content and tags together", async t => {
 test("MCP management is own-UI only and an unconfigured secret returns null", async (t) => {
   const { methods, ui, calls } = await setup(t, () => { throw failedPrecondition("Credential not configured."); });
   const input = { id: "test-mcp", key: "TOKEN", value: "fixture", harnessId: "test-harness", digest: "digest" };
-  const suffixes = ["secrets.set", "secrets.delete", "secrets.read", "harnesses", "preview", "confirm", "check"];
+  for (const method of ["ui.mcp.secrets.set", "ui.mcp.secrets.delete", "ui.userTags.save"]) {
+    assert.equal(methods[method], undefined, method);
+  }
+  const suffixes = ["secrets.read", "harnesses", "preview", "confirm", "check"];
   for (const suffix of suffixes) for (const caller of [externalPlugin, member])
     await assert.rejects(async () => methods["ui.mcp." + suffix](input, caller), { code: "FORBIDDEN" });
   assert.deepEqual(calls, []);
