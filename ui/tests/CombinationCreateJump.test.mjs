@@ -451,13 +451,30 @@ test("F-13 (hand-of-ai): cross-tab jump from Skill parent combination closes cle
 
     // Attempting to switch to Skill tab opens dirty confirm dialog
     await act(async () => { click(getTabBtn("Skill")); await flush(); });
-    const cancelConfirm = document.body.findAll((el) => el.tagName === "BUTTON" && el.textContent.trim() === "取消")[0];
-    assert.ok(cancelConfirm, "dirty create form must prompt discard confirmation on tab switch");
+    const confirmActions1 = document.body.findAll((el) => el.className.includes("sp-confirm-actions"))[0];
+    assert.ok(confirmActions1, "dirty create form must prompt discard confirmation dialog on tab switch");
+    const cancelConfirm = confirmActions1.findAll((el) => el.tagName === "BUTTON" && el.textContent.trim() === "取消")[0];
+    assert.ok(cancelConfirm, "confirm dialog must expose a Cancel button inside .sp-confirm-actions");
     await act(async () => { click(cancelConfirm); await flush(); });
+    assert.equal(
+      document.body.findAll((el) => el.className.includes("sp-confirm-actions")).length,
+      0,
+      "confirm dialog must close after clicking cancel",
+    );
     assert.equal(
       getActivePanel().findAll((el) => el.className.includes("paper-create-shell")).length,
       1,
       "cancelling discard confirmation must keep dirty create form open",
+    );
+    assert.ok(
+      getActivePanel().textContent.includes("新建工具组合"),
+      "active panel must remain on combination tab after cancelling discard confirmation",
+    );
+    const nameInputAfterCancel1 = getActivePanel().findAll((el) => el.tagName === "INPUT" && el.type !== "search" && el.type !== "checkbox")[0];
+    assert.equal(
+      nameInputAfterCancel1?.value,
+      "Unsaved Draft Combo",
+      "cancelling tab-switch confirm dialog must preserve draft title",
     );
 
     // 4. Anti-case B: shell.focus jumping to Combo Charlie while combination create form is dirty must also trigger confirm guard
@@ -465,13 +482,30 @@ test("F-13 (hand-of-ai): cross-tab jump from Skill parent combination closes cle
       emitEvent("shell.focus", { tab: "combination", itemId: "combo-c" });
       await flush();
     });
-    const confirmCancel2 = document.body.findAll((el) => el.tagName === "BUTTON" && el.textContent.trim() === "取消")[0];
-    assert.ok(confirmCancel2, "shell.focus onto Combo Charlie while create form is dirty must prompt discard confirmation");
+    const confirmActions2 = document.body.findAll((el) => el.className.includes("sp-confirm-actions"))[0];
+    assert.ok(confirmActions2, "shell.focus onto Combo Charlie while create form is dirty must prompt discard confirmation dialog");
+    const confirmCancel2 = confirmActions2.findAll((el) => el.tagName === "BUTTON" && el.textContent.trim() === "取消")[0];
+    assert.ok(confirmCancel2, "confirm dialog for shell.focus must expose a Cancel button inside .sp-confirm-actions");
     await act(async () => { click(confirmCancel2); await flush(); });
+    assert.equal(
+      document.body.findAll((el) => el.className.includes("sp-confirm-actions")).length,
+      0,
+      "shell.focus confirm dialog must close after clicking cancel",
+    );
     assert.equal(
       getActivePanel().findAll((el) => el.className.includes("paper-create-shell")).length,
       1,
       "unconfirmed shell.focus must not destroy dirty user draft",
+    );
+    assert.ok(
+      getActivePanel().textContent.includes("新建工具组合"),
+      "active panel must stay on combination tab after cancelling shell.focus confirm dialog",
+    );
+    const nameInputAfterCancel2 = getActivePanel().findAll((el) => el.tagName === "INPUT" && el.type !== "search" && el.type !== "checkbox")[0];
+    assert.equal(
+      nameInputAfterCancel2?.value,
+      "Unsaved Draft Combo",
+      "cancelling shell.focus confirm dialog must preserve draft title",
     );
   } finally {
     await act(async () => { root.unmount(); });
