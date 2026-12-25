@@ -539,9 +539,38 @@ export function ResourceTabView({
     [bridge, kind, onReloadResources, onSelectId, selectedId, toast],
   );
 
+  const deleteReqSeqRef = useRef(0);
+  useEffect(() => {
+    deleteReqSeqRef.current += 1;
+    return () => {
+      deleteReqSeqRef.current += 1;
+    };
+  }, [kind]);
+
   const requestDeleteWithDialog = useCallback(
     async (id: string, name: string) => {
       if (!bridge) return;
+      const reqSeq = ++deleteReqSeqRef.current;
+      const collection =
+        kind === "skill"
+          ? "tool-manager.skills"
+          : kind === "combination"
+            ? "tool-manager.combinations"
+            : "tool-manager.mcp";
+      const usage: ConsumerUsage = await bridge
+        .invoke<ConsumerUsage>("tooling.consumers.find", { ref: { collection, id } })
+        .catch(() => ({ complete: false, users: [] }));
+      if (reqSeq !== deleteReqSeqRef.current) return;
+
+      const consumerParts = [
+        usage.users.length > 0
+          ? t("hand.confirm.affectedConsumers", "当前在用方（{count}）：{users}", {
+              count: usage.users.length,
+              users: usage.users.map((u) => u.name).join("、"),
+            })
+          : "",
+        !usage.complete ? t("hand.detail.incompleteConsumers", "未能完整读取本地使用方，引用列表可能不完整。") : "",
+      ];
       const source = (kind === "skill" ? skills : kind === "mcp" ? mcp : []).find((it) => it.id === id)?.harnessSource;
       if (kind === "skill") {
         const affectedCombos = findParentCombinations("skill", id, combinations);
@@ -552,6 +581,7 @@ export function ResourceTabView({
                 combos: affectedCombos.map((c) => c.name).join("、"),
               })
             : "",
+          ...consumerParts,
           source
             ? t("hand.detail.skillNativeText", "源文件保留在原 AI 引擎目录，断开关联仅移除软链。")
             : t("hand.confirm.deleteSkillText", "删除后不可恢复，已引用它的工具组合将标记缺失。"),
@@ -568,18 +598,19 @@ export function ResourceTabView({
         return;
       }
       if (kind === "combination") {
+        const parts = [
+          ...consumerParts,
+          t("hand.confirm.deleteComboText", "不会删除其中的 Skill 和 MCP，仅移除组合定义。"),
+        ].filter(Boolean);
         onRequestConfirm({
           title: t("hand.confirm.deleteComboTitle", "删除工具组合「{name}」？", { name }),
-          text: t("hand.confirm.deleteComboText", "不会删除其中的 Skill 和 MCP，仅移除组合定义。"),
+          text: parts.join("\n"),
           confirmLabel: t("hand.action.confirmDelete", "确认删除"),
           danger: true,
           onConfirm: () => executeDelete(id),
         });
         return;
       }
-      const usage: ConsumerUsage = await bridge
-        .invoke<ConsumerUsage>("tooling.consumers.find", { ref: { collection: "tool-manager.mcp", id } })
-        .catch(() => ({ complete: false, users: [] }));
       const affectedCombos = findParentCombinations("mcp", id, combinations);
       const parts = [
         affectedCombos.length > 0
@@ -588,13 +619,7 @@ export function ResourceTabView({
               combos: affectedCombos.map((c) => c.name).join("、"),
             })
           : "",
-        usage.users.length > 0
-          ? t("hand.confirm.affectedConsumers", "当前在用方（{count}）：{users}", {
-              count: usage.users.length,
-              users: usage.users.map((u) => u.name).join("、"),
-            })
-          : "",
-        !usage.complete ? t("hand.detail.incompleteConsumers", "未能完整读取本地使用方，引用列表可能不完整。") : "",
+        ...consumerParts,
         source
           ? t("hand.detail.mcpNativeText", "配置由原 AI 引擎只读映射，断开关联绝不修改原文件。")
           : t("hand.confirm.deleteMcpText", "删除后会同时吊销 Vault 中的加密凭据。"),
