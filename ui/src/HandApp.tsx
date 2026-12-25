@@ -210,6 +210,11 @@ function HandAppInner() {
     mcp: 0,
     combination: 0,
   });
+  const [focusRequestByKind, setFocusRequestByKind] = useState<Record<ResourceKind, number>>({
+    skill: 0,
+    mcp: 0,
+    combination: 0,
+  });
   const [detailRefreshTick, setDetailRefreshTick] = useState(0);
   const [mcpSecretsResetTick, setMcpSecretsResetTick] = useState(0);
   const [consumersRefreshTick, setConsumersRefreshTick] = useState(0);
@@ -513,20 +518,43 @@ function HandAppInner() {
       const navSeq = expectedNavSeq ?? ++navSeqRef.current;
       if (navSeq !== navSeqRef.current) return;
       const targetTab = TAB_FOR_KIND[sel.kind];
-      const jump = () => {
+      const currentKind = KIND_FOR_TAB[tabRef.current];
+      const executeJump = () => {
         if (navSeq !== navSeqRef.current) return;
         setMarketOpenKind("none");
         setKindSelection(sel.kind, sel.id);
+        setFocusRequestByKind((prev) => ({ ...prev, [sel.kind]: prev[sel.kind] + 1 }));
         setTab(targetTab);
+      };
+      const guardTargetThenJump = () => {
+        if (navSeq !== navSeqRef.current) return;
+        const targetDirty = dirtyByKindRef.current[sel.kind];
+        if (targetDirty?.dirty) {
+          requestConfirm({
+            title: t("hand.confirm.discardTabTitle", "放弃「{label}」未保存内容？", {
+              label: targetDirty.label || resourceKindLabel(sel.kind),
+            }),
+            text: t("hand.confirm.discardTabText", "当前页签存在未保存的表单改动，切换页签将放弃草稿，确定继续吗？"),
+            confirmLabel: t("hand.action.discardSwitch", "放弃并切换"),
+            danger: true,
+            onConfirm: () => {
+              dirtyByKindRef.current[sel.kind] = { dirty: false, label: "" };
+              setDiscardSignalByKind((prev) => ({ ...prev, [sel.kind]: prev[sel.kind] + 1 }));
+              executeJump();
+            },
+          });
+          return;
+        }
+        executeJump();
       };
       const leavingResource =
         targetTab !== tabRef.current ||
         selectedRef.current[sel.kind] !== sel.id ||
-        Boolean(dirtyByKindRef.current[sel.kind]?.dirty);
-      if (leavingResource) guardCurrentTabDirty(jump);
-      else jump();
+        Boolean(currentKind && dirtyByKindRef.current[currentKind]?.dirty);
+      if (leavingResource) guardCurrentTabDirty(guardTargetThenJump);
+      else guardTargetThenJump();
     },
-    [guardCurrentTabDirty, setKindSelection, setMarketOpenKind, setTab],
+    [guardCurrentTabDirty, requestConfirm, setKindSelection, setMarketOpenKind, setTab],
   );
 
   useUiEvent<{ itemId?: string; tab?: string }>("shell.focus", (focus) => {
@@ -750,6 +778,7 @@ function HandAppInner() {
           selectedId={selectedByKind.skill}
           createRequestSeq={createRequestByKind.skill}
           discardSignal={discardSignalByKind.skill}
+          focusRequestSeq={focusRequestByKind.skill}
           onOpenMarket={() => {
             setTab("skill");
             setMarketOpenKind("skill");
@@ -771,6 +800,7 @@ function HandAppInner() {
           mcpSecretsResetTick={mcpSecretsResetTick}
           createRequestSeq={createRequestByKind.mcp}
           discardSignal={discardSignalByKind.mcp}
+          focusRequestSeq={focusRequestByKind.mcp}
           onOpenMarket={() => {
             setTab("mcp");
             setMarketOpenKind("mcp");
@@ -791,6 +821,7 @@ function HandAppInner() {
           selectedId={selectedByKind.combination}
           createRequestSeq={createRequestByKind.combination}
           discardSignal={discardSignalByKind.combination}
+          focusRequestSeq={focusRequestByKind.combination}
           onSelectId={(id) => setKindSelection("combination", id)}
         />
       ),
