@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ActionableErrorNotice,
   Button,
+  DraftFlipGhost,
   EMPTY_FILTER_STATE,
   EmptyState,
   FilterBar,
@@ -9,13 +10,15 @@ import {
   Notice,
   originBadgeLabel,
   PaperDraftCard,
-  PopoverPortal,
   WorkbenchList,
+  isReducedMotionActive,
   useCardDensity,
+  useDraftFlipMotion,
   usePaperToast,
   useUiBridge,
   useUiLocale,
   useViewportTier,
+  type DraftPreview,
   type FilterState,
   type ListDetailMode,
   type WorkbenchCardProps,
@@ -29,13 +32,6 @@ import {
   normalizeCatalogItems,
   type NormalizedCardItem,
 } from "../catalog-model.js";
-import {
-  isReducedMotionActive,
-  measureCardTargetRect,
-  type ActiveFlipGhost,
-  type DraftPreview,
-  type PendingFlip,
-} from "../draft-motion.js";
 import {
   errorText,
   handErrorOverrides,
@@ -185,7 +181,6 @@ export function ResourceTabView({
   const [createToken, setCreateToken] = useState(0);
   const [draftPreview, setDraftPreview] = useState<DraftPreview>(() => defaultDraftPreview(kind));
   const [justCreatedId, setJustCreatedId] = useState<string | null>(null);
-  const [flipGhost, setFlipGhost] = useState<ActiveFlipGhost | null>(null);
 
   const view: ListDetailMode = tier === "mobile" ? mobileView : desktopMode;
   const { density, setDensity } = useCardDensity(view);
@@ -195,11 +190,13 @@ export function ResourceTabView({
   const createOpenRef = useRef(createOpen);
   createOpenRef.current = createOpen;
   const formDirtyRef = useRef(false);
+  const onDirtyChangeRef = useRef(onDirtyChange);
+  onDirtyChangeRef.current = onDirtyChange;
+  const kindRef = useRef(kind);
+  kindRef.current = kind;
   const exitTimerRef = useRef<number | null>(null);
   const justCreatedTimerRef = useRef<number | null>(null);
-  const pendingFlipRef = useRef<PendingFlip | null>(null);
   const listWrapRef = useRef<HTMLDivElement | null>(null);
-  const flipGhostRef = useRef<HTMLDivElement | null>(null);
   const selectedIdRef = useRef<string | null>(selectedId);
   selectedIdRef.current = selectedId;
   const lastSelectedRef = useRef<string | null>(null);
@@ -208,14 +205,32 @@ export function ResourceTabView({
   const lastCreateReqRef = useRef(createRequestSeq);
   const lastDiscardSigRef = useRef(discardSignal);
 
+  const items = useMemo(
+    () => normalizeCatalogItems(kind, skills, mcp, combinations),
+    [combinations, kind, locale, mcp, skills],
+  );
+  const filterFields = useMemo(() => buildCatalogFilterFields(kind, items), [items, kind, locale]);
+  const sorts = useMemo(() => getSortsByKind(kind), [kind, locale]);
+  const visibleItems = useMemo(() => filterAndSortCatalogItems(items, filter), [filter, items]);
+
+  const selectedVisible = Boolean(selectedId && visibleItems.some((item) => item.id === selectedId));
+  const { flipGhost, flipGhostRef, stageFlip, clearPendingFlip, resetFlip } = useDraftFlipMotion({
+    listWrapRef,
+    createOpen,
+    selectedId,
+    selectedVisible,
+  });
+
   useEffect(
     () => () => {
       createSeqRef.current += 1;
-      pendingFlipRef.current = null;
+      clearPendingFlip();
       if (exitTimerRef.current !== null) window.clearTimeout(exitTimerRef.current);
       if (justCreatedTimerRef.current !== null) window.clearTimeout(justCreatedTimerRef.current);
+      formDirtyRef.current = false;
+      onDirtyChangeRef.current(kindRef.current, false, "");
     },
-    [],
+    [clearPendingFlip],
   );
 
   const handleCreateDirtyChange = useCallback(
@@ -239,7 +254,7 @@ export function ResourceTabView({
   const closeCreatePane = useCallback(
     (after?: () => void) => {
       createSeqRef.current += 1;
-      pendingFlipRef.current = null;
+      clearPendingFlip();
       if (exitTimerRef.current !== null) {
         window.clearTimeout(exitTimerRef.current);
         exitTimerRef.current = null;
@@ -261,7 +276,7 @@ export function ResourceTabView({
         finish();
       }, 150);
     },
-    [kind, onDirtyChange],
+    [clearPendingFlip, kind, onDirtyChange],
   );
 
   const guardUnsavedThen = useCallback(
@@ -299,13 +314,12 @@ export function ResourceTabView({
       exitTimerRef.current = null;
     }
     createSeqRef.current += 1;
-    pendingFlipRef.current = null;
+    resetFlip();
     setCreateOpen(false);
     setCreateExiting(false);
-    setFlipGhost(null);
     formDirtyRef.current = false;
     onDirtyChange(kind, false, "");
-  }, [discardSignal, kind, onDirtyChange]);
+  }, [discardSignal, kind, onDirtyChange, resetFlip]);
 
   const openCreatePane = useCallback(() => {
     if (createOpen && !createExiting) {
@@ -320,7 +334,7 @@ export function ResourceTabView({
       }
       const nextToken = ++createSeqRef.current;
       setCreateToken(nextToken);
-      pendingFlipRef.current = null;
+      clearPendingFlip();
       setJustCreatedId(null);
       setSelectedBuiltinName(null);
       setDraftPreview(defaultDraftPreview(kind));
@@ -329,7 +343,7 @@ export function ResourceTabView({
       setDesktopMode((prev) => (prev === "list" ? "split" : prev));
       setMobileView("detail");
     });
-  }, [createExiting, createOpen, guardUnsavedThen, kind]);
+  }, [clearPendingFlip, createExiting, createOpen, guardUnsavedThen, kind]);
 
   useEffect(() => {
     if (createRequestSeq === lastCreateReqRef.current) return;
@@ -360,14 +374,6 @@ export function ResourceTabView({
   useEffect(() => {
     if (kind !== "mcp") setSelectedBuiltinName(null);
   }, [kind]);
-
-  const items = useMemo(
-    () => normalizeCatalogItems(kind, skills, mcp, combinations),
-    [combinations, kind, locale, mcp, skills],
-  );
-  const filterFields = useMemo(() => buildCatalogFilterFields(kind, items), [items, kind, locale]);
-  const sorts = useMemo(() => getSortsByKind(kind), [kind, locale]);
-  const visibleItems = useMemo(() => filterAndSortCatalogItems(items, filter), [filter, items]);
 
   const visibleBuiltinMcps = useMemo(
     () => (kind === "mcp" && builtinMcps?.length ? filterBuiltinMcps(builtinMcps, filter.query) : []),
@@ -406,50 +412,6 @@ export function ResourceTabView({
     }
     onSelectId(null);
   }, [items, visibleItems, selectedId, onSelectId]);
-
-  useLayoutEffect(() => {
-    const pending = pendingFlipRef.current;
-    if (!pending || createOpen) return;
-    if (selectedId !== pending.id) {
-      pendingFlipRef.current = null;
-      return;
-    }
-    if (!visibleItems.some((item) => item.id === pending.id)) return;
-    pendingFlipRef.current = null;
-    if (isReducedMotionActive()) return;
-    const to = measureCardTargetRect(listWrapRef.current, pending.id);
-    if (!to) return;
-    setFlipGhost({ title: pending.title, meta: pending.meta, from: pending.from, to });
-  }, [createOpen, selectedId, visibleItems]);
-
-  useLayoutEffect(() => {
-    if (!flipGhost) return;
-    const el = flipGhostRef.current;
-    if (!el || typeof el.animate !== "function") {
-      setFlipGhost(null);
-      return;
-    }
-    const dx = flipGhost.to.left - flipGhost.from.left;
-    const dy = flipGhost.to.top - flipGhost.from.top;
-    const sx = Math.max(0.25, flipGhost.to.width / Math.max(1, flipGhost.from.width));
-    const sy = Math.max(0.4, flipGhost.to.height / Math.max(1, flipGhost.from.height));
-    const anim = el.animate(
-      [
-        { transform: "translate3d(0, 0, 0) scale(1, 1)", opacity: 0.96 },
-        { transform: `translate3d(${dx}px, ${dy}px, 0) scale(${sx}, ${sy})`, opacity: 0.14 },
-      ],
-      { duration: 300, easing: "cubic-bezier(0.23, 1, 0.32, 1)", fill: "forwards" },
-    );
-    let cancelled = false;
-    void anim.finished.catch(() => undefined).finally(() => {
-      if (!cancelled) setFlipGhost(null);
-    });
-    return () => {
-      cancelled = true;
-      anim.cancel();
-      setFlipGhost(null);
-    };
-  }, [flipGhost]);
 
   const detailRef = useRef<LoadedResourceDetail | null>(null);
   detailRef.current = detail;
@@ -645,19 +607,12 @@ export function ResourceTabView({
         await onReloadResources({ keepDetail: true });
         return;
       }
-      if (!isReducedMotionActive() && saved.sourceRect && saved.sourceRect.width > 0) {
-        pendingFlipRef.current = {
-          id: saved.id,
-          title: saved.title,
-          meta: saved.meta,
-          from: {
-            left: saved.sourceRect.left,
-            top: saved.sourceRect.top,
-            width: saved.sourceRect.width,
-            height: Math.min(saved.sourceRect.height, 84),
-          },
-        };
-      }
+      stageFlip({
+        id: saved.id,
+        title: saved.title,
+        meta: saved.meta,
+        sourceRect: saved.sourceRect,
+      });
       if (filter.query.trim() || Object.keys(filter.values).length > 0) {
         setFilter((prev) => ({ query: "", values: {}, sort: prev.sort ?? "name" }));
       }
@@ -666,7 +621,7 @@ export function ResourceTabView({
         canSelectNext: stillActive,
       });
       if (!stillActive()) {
-        if (pendingFlipRef.current?.id === saved.id) pendingFlipRef.current = null;
+        clearPendingFlip(saved.id);
         return;
       }
       formDirtyRef.current = false;
@@ -677,7 +632,7 @@ export function ResourceTabView({
       if (justCreatedTimerRef.current !== null) window.clearTimeout(justCreatedTimerRef.current);
       justCreatedTimerRef.current = window.setTimeout(() => {
         justCreatedTimerRef.current = null;
-        if (pendingFlipRef.current?.id === saved.id) pendingFlipRef.current = null;
+        clearPendingFlip(saved.id);
         setJustCreatedId(null);
       }, 550);
       setDesktopMode((prev) => (prev === "list" ? "split" : prev));
@@ -689,7 +644,7 @@ export function ResourceTabView({
         sound: "stamp",
       });
     },
-    [createToken, filter.query, filter.values, kind, kindLabel, onDirtyChange, onMcpSaved, onReloadResources, toast],
+    [clearPendingFlip, createToken, filter.query, filter.values, kind, kindLabel, onDirtyChange, onMcpSaved, onReloadResources, stageFlip, toast],
   );
 
   const handleEditSaved = useCallback(
@@ -1151,28 +1106,7 @@ export function ResourceTabView({
           />
         </div>
       </div>
-      {flipGhost && (
-        <PopoverPortal>
-          <div
-            ref={flipGhostRef}
-            className="hand-flip-ghost"
-            style={{
-              left: `${flipGhost.from.left}px`,
-              top: `${flipGhost.from.top}px`,
-              width: `${flipGhost.from.width}px`,
-              height: `${flipGhost.from.height}px`,
-            }}
-          >
-            <PaperDraftCard
-              ghost
-              variant={density}
-              title={flipGhost.title}
-              meta={flipGhost.meta}
-              style={{ position: "static", width: "100%", height: "100%" }}
-            />
-          </div>
-        </PopoverPortal>
-      )}
+      <DraftFlipGhost ghost={flipGhost} ghostRef={flipGhostRef} density={density} />
     </>
   );
 }
