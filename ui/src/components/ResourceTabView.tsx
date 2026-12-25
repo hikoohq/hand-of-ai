@@ -118,6 +118,7 @@ export interface ResourceTabViewProps {
   mcpSecretsResetTick?: number;
   createRequestSeq: number;
   discardSignal: number;
+  focusRequestSeq?: number;
   onSelectId: (id: string | null) => void;
   onJump: (sel: ResourceSelection) => void;
   onJumpHarnessTab?: () => void;
@@ -151,6 +152,7 @@ export function ResourceTabView({
   mcpSecretsResetTick,
   createRequestSeq,
   discardSignal,
+  focusRequestSeq = 0,
   onSelectId,
   onJump,
   onJumpHarnessTab,
@@ -204,6 +206,7 @@ export function ResourceTabView({
   const prevFilterSelectedRef = useRef<string | null>(selectedId);
   const lastCreateReqRef = useRef(createRequestSeq);
   const lastDiscardSigRef = useRef(discardSignal);
+  const lastFocusReqRef = useRef(focusRequestSeq);
 
   const items = useMemo(
     () => normalizeCatalogItems(kind, skills, mcp, combinations),
@@ -350,6 +353,25 @@ export function ResourceTabView({
     lastCreateReqRef.current = createRequestSeq;
     openCreatePane();
   }, [createRequestSeq, openCreatePane]);
+
+  useEffect(() => {
+    if (focusRequestSeq === lastFocusReqRef.current) return;
+    lastFocusReqRef.current = focusRequestSeq;
+    if (createOpenRef.current && !formDirtyRef.current) {
+      if (exitTimerRef.current !== null) {
+        window.clearTimeout(exitTimerRef.current);
+        exitTimerRef.current = null;
+      }
+      createSeqRef.current += 1;
+      resetFlip();
+      setCreateOpen(false);
+      setCreateExiting(false);
+      onDirtyChange(kind, false, "");
+    }
+    setSelectedBuiltinName(null);
+    setMobileView("detail");
+    setDesktopMode((prev) => (prev === "list" ? "split" : prev));
+  }, [focusRequestSeq, kind, onDirtyChange, resetFlip]);
 
   const requestCancelCreate = useCallback(() => {
     if (!createOpen || createExiting) return;
