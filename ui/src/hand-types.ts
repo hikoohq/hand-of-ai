@@ -103,7 +103,31 @@ export function errorText(err: unknown): string {
 }
 
 export function mcpUrlErrorMessage(raw: string): string | undefined {
-  return raw.trim() ? undefined : t("hand.val.urlRequired", "请输入服务地址 URL。");
+  const trimmed = raw.trim();
+  if (!trimmed) return t("hand.val.urlRequired", "请输入服务地址 URL。");
+  if (/\s/.test(trimmed)) return t("hand.val.urlWhitespace", "服务地址不能包含空格或换行。");
+  if (!/^https?:\/\//i.test(trimmed)) {
+    return t("hand.val.urlProtocol", "服务地址必须以 http:// 或 https:// 开头。");
+  }
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return t("hand.val.urlInvalid", "请输入合法的服务地址 URL（例如 https://example.com/mcp）。");
+  }
+  if (!parsed.hostname) {
+    return t("hand.val.urlInvalid", "请输入合法的服务地址 URL（例如 https://example.com/mcp）。");
+  }
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+    return t("hand.val.urlProtocol", "服务地址必须以 http:// 或 https:// 开头。");
+  }
+  if (parsed.username || parsed.password || /^https?:\/\/[^/?#]*@/i.test(trimmed)) {
+    return t(
+      "hand.val.urlEmbeddedCreds",
+      "请勿在 URL 中嵌入用户名或密码，请改用下方「请求头凭据」通过本机 Vault 安全注入。",
+    );
+  }
+  return undefined;
 }
 
 export function credentialKeys(raw: string): string[] {
