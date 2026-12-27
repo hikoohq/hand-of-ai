@@ -240,7 +240,6 @@ function HandAppInner() {
   const documentHiddenRef = useRef(typeof document !== "undefined" && document.hidden === true);
   const viewVisibleRef = useRef(shellVisibleRef.current && !documentHiddenRef.current);
   const hiddenDirtyRef = useRef<HandDirtyFlags>({ resources: false, harness: false, consumers: false });
-  const staleResourcesRef = useRef(false);
   const dirtyByKindRef = useRef<Record<ResourceKind, { dirty: boolean; label: string }>>({
     skill: { dirty: false, label: "" },
     mcp: { dirty: false, label: "" },
@@ -454,14 +453,9 @@ function HandAppInner() {
     dirty.consumers = false;
     const currentKind = KIND_FOR_TAB[tabRef.current];
     let refreshedResources = false;
-    if (resources) {
-      if (currentKind) {
-        refreshedResources = true;
-        staleResourcesRef.current = false;
-        void loadResources();
-      } else {
-        staleResourcesRef.current = true;
-      }
+    if (resources && currentKind) {
+      refreshedResources = true;
+      void loadResources();
     }
     if (harness) {
       setHarnessRefreshTick((n) => n + 1);
@@ -496,14 +490,9 @@ function HandAppInner() {
     }
     const currentKind = KIND_FOR_TAB[tabRef.current];
     let refreshedResources = false;
-    if (impact.resources) {
-      if (currentKind) {
-        refreshedResources = true;
-        staleResourcesRef.current = false;
-        void loadResources();
-      } else {
-        staleResourcesRef.current = true;
-      }
+    if (impact.resources && currentKind) {
+      refreshedResources = true;
+      void loadResources();
     }
     if (impact.harness) {
       setHarnessRefreshTick((n) => n + 1);
@@ -532,11 +521,8 @@ function HandAppInner() {
         if (navSeq !== navSeqRef.current) return;
         setMarketOpenKind("none");
         setTab(next);
-        if (next === "skill" || next === "mcp" || next === "combinations") {
-          const keepDetail = staleResourcesRef.current;
-          staleResourcesRef.current = false;
-          void loadResources({ keepDetail });
-        } else if (next === "consumers") setConsumersRefreshTick((n) => n + 1);
+        if (next === "skill" || next === "mcp" || next === "combinations") void loadResources({ keepDetail: false });
+        else if (next === "consumers") setConsumersRefreshTick((n) => n + 1);
       });
     },
     [guardCurrentTabDirty, loadResources, marketOpenKind, setMarketOpenKind, setTab],
@@ -551,7 +537,6 @@ function HandAppInner() {
       const executeJump = () => {
         if (navSeq !== navSeqRef.current) return;
         const sameSelection = selectedRef.current[sel.kind] === sel.id;
-        staleResourcesRef.current = false;
         setMarketOpenKind("none");
         setKindSelection(sel.kind, sel.id);
         setFocusRequestByKind((prev) => ({ ...prev, [sel.kind]: prev[sel.kind] + 1 }));
