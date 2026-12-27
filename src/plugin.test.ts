@@ -838,6 +838,28 @@ test("Consumers include enabled local seats and expand combinations", async (t) 
   assert.deepEqual([replaced.complete, replaced.targets.some(target => target.ref === "member:ws:on")], [false, false]);
 });
 
+test("consumer lookup reports each saved group template once and keeps matches on partial reads", async t => {
+  const { home, methods } = await setup(t);
+  const dir = join(home, "templates", "groups"), file = join(dir, "team.json");
+  const kit = { kind: "combination", id: "kit" }, skill = { kind: "skill", id: "read" };
+  const lead = { id: "lead", name: "Lead", role: "", harness: "local" };
+  const template = { specVersion: "1", updatedAt: new Date().toISOString(), name: "Team", leadMemberId: lead.id, rules: "" };
+  const users = [{ ref: "template:team", label: "项目组模板", name: template.name }];
+  const find = (collection: string, id: string) => methods["tooling.consumers.find"]({ ref: { collection, id } }, externalPlugin);
+  await writeResource(home, "combination", kit.id, { specVersion: "1", name: "Kit", items: [skill] });
+  await mkdir(dir, { recursive: true });
+  await writeFile(join(dir, "team.json.tmp"), "{");
+  await writeFile(file, JSON.stringify({ ...template, sharedTools: [kit], members: [lead] }));
+  assert.deepEqual(await find(COLLECTIONS.COMBINATIONS, kit.id), { complete: true, users });
+
+  const seat = { ...lead, id: "writer", tools: [kit] };
+  await writeFile(file, JSON.stringify({ ...template, members: [{ ...lead, tools: [kit] }, seat] }));
+  await writeFile(join(dir, "inactive.json"), JSON.stringify({ ...template, members: [lead, { ...seat, disabled: true }] }));
+  assert.deepEqual(await find(COLLECTIONS.SKILLS, skill.id), { complete: true, users });
+  await writeFile(join(dir, "broken.json"), "{");
+  assert.deepEqual(await find(COLLECTIONS.SKILLS, skill.id), { complete: false, users });
+});
+
 test("consumer targets skip empty settings and report resolver problems once", async (t) => {
   const { home, methods } = await setup(t);
   const resolve = t.mock.method(OpenLibrary.prototype, "resolve");
