@@ -1334,6 +1334,9 @@ function McpDetailView(props: ResourceDetailProps & { data: McpDetail; usage: Co
                   pageDraft.draft.headersText !== pageDraft.baseline.headersText
                 }
                 summaryItems={[
+                  ...(pageDraft.draft.targetId.trim() && pageDraft.draft.targetId.trim() !== data.id
+                    ? [{ key: "targetId", label: t("hand.adv.sum.customId", "自定标识") }]
+                    : []),
                   ...(pageDraft.draft.transport === "stdio" && pageDraft.draft.cwd.trim()
                     ? [{ key: "cwd", label: t("hand.adv.sum.cwd", "专属目录") }]
                     : []),
