@@ -211,6 +211,32 @@ export function countMissingMcpSecrets(
   ).length;
 }
 
+export function resolveEditedTargetId(draftTargetId: string, entityId: string): string {
+  return draftTargetId.trim() || entityId;
+}
+
+export function resolveSavedTargetId(serverTargetId: unknown, fallbackTargetId: string): string {
+  return typeof serverTargetId === "string" && serverTargetId.trim()
+    ? serverTargetId.trim()
+    : fallbackTargetId;
+}
+
+export function buildSkillUpdatePayload(params: {
+  entityId: string;
+  snap: SkillPageDraft;
+}): Record<string, unknown> {
+  const trimmedName = params.snap.name.trim();
+  return {
+    id: params.entityId,
+    create: false,
+    source: "content",
+    ...(trimmedName ? { name: trimmedName } : {}),
+    targetId: resolveEditedTargetId(params.snap.targetId, params.entityId),
+    content: params.snap.content,
+    userTags: [...params.snap.userTags],
+  };
+}
+
 export function buildMcpUpdatePayload(params: {
   entityId: string;
   snap: McpPageDraft;
@@ -221,11 +247,10 @@ export function buildMcpUpdatePayload(params: {
   const { entityId, snap, base, savedArgs, declaredKeys } = params;
   const transportChanged = snap.transport !== base.transport;
   const trimmedName = snap.name.trim();
-  const trimmedTarget = snap.targetId.trim();
   const payload: Record<string, unknown> = {
     id: entityId,
     name: trimmedName,
-    ...(trimmedTarget ? { targetId: trimmedTarget } : {}),
+    targetId: resolveEditedTargetId(snap.targetId, entityId),
     transport: snap.transport,
     userTags: [...snap.userTags],
   };
@@ -269,6 +294,7 @@ export function reconcileMcpDraftAfterSave(
   base: McpPageDraft,
   sentEnv: boolean,
   sentHeaders: boolean,
+  savedTargetId?: string,
 ): McpPageDraft {
   const submittedClearSet = new Set(snap.clearSecretKeys);
   const nextSecretDrafts: Record<string, string> = {};
@@ -278,7 +304,10 @@ export function reconcileMcpDraftAfterSave(
   const nextClearSecretKeys = prev.clearSecretKeys.filter((k) => !submittedClearSet.has(k));
   const nextEnvText = !sentEnv && prev.envText === snap.envText ? base.envText : prev.envText;
   const nextHeadersText = !sentHeaders && prev.headersText === snap.headersText ? base.headersText : prev.headersText;
+  const nextTargetId =
+    savedTargetId !== undefined && prev.targetId === snap.targetId ? savedTargetId : prev.targetId;
   if (
+    nextTargetId === prev.targetId &&
     nextEnvText === prev.envText &&
     nextHeadersText === prev.headersText &&
     sameStringRecord(nextSecretDrafts, prev.secretDrafts) &&
@@ -288,6 +317,7 @@ export function reconcileMcpDraftAfterSave(
   }
   return {
     ...prev,
+    targetId: nextTargetId,
     envText: nextEnvText,
     headersText: nextHeadersText,
     secretDrafts: nextSecretDrafts,

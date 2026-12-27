@@ -51,10 +51,13 @@ import { t } from "../i18n.js";
 import {
   buildMcpDraftBindings,
   buildMcpUpdatePayload,
+  buildSkillUpdatePayload,
   copyTextToClipboard,
   countMissingMcpSecrets,
   findParentCombinations,
   reconcileMcpDraftAfterSave,
+  resolveEditedTargetId,
+  resolveSavedTargetId,
   sameMcpConn,
   sameMcpSecrets,
   sameSkillBasic,
@@ -463,21 +466,14 @@ function SkillDetailView(props: ResourceDetailProps & { data: SkillDetail; usage
     }
     setSaving(true);
     try {
-      const trimmedTarget = snap.targetId.trim();
-      const rec = await bridge.invoke<{ id: string }>("ui.skills.save", {
-        id: entityId,
-        create: false,
-        source: "content",
-        ...(trimmedName ? { name: trimmedName } : {}),
-        ...(trimmedTarget ? { targetId: trimmedTarget } : {}),
-        content: snap.content,
-        userTags: [...snap.userTags],
-      });
-      pageDraft.commit(snap, entityId);
+      const payload = buildSkillUpdatePayload({ entityId, snap });
+      const rec = await bridge.invoke<{ id: string; targetId?: string }>("ui.skills.save", payload);
+      const savedTargetId = resolveSavedTargetId(rec.targetId, resolveEditedTargetId(snap.targetId, rec.id));
+      pageDraft.commit({ ...snap, targetId: savedTargetId }, entityId, snap);
       await onSaved({
         id: rec.id,
         title: trimmedName || data.name,
-        meta: trimmedTarget || rec.id,
+        meta: savedTargetId,
       });
     } catch (err) {
       const msg = errorText(err);
@@ -661,10 +657,16 @@ function SkillDetailView(props: ResourceDetailProps & { data: SkillDetail; usage
                       value={pageDraft.draft.targetId}
                       onChange={(next) => pageDraft.patchDraft({ targetId: next })}
                       required={false}
+                      placeholder={t("hand.detail.targetIdClearPh", "留空恢复为资源 ID（{id}）", { id: data.id })}
+                      hint={
+                        !pageDraft.draft.targetId.trim() && data.targetId !== data.id
+                          ? t("hand.detail.targetIdWillReset", "保存后将恢复为默认资源 ID：{id}", { id: data.id })
+                          : undefined
+                      }
                       resetKey={data.id}
                     />
                     <CopyTargetIdButton
-                      value={pageDraft.draft.targetId.trim() || data.targetId}
+                      value={resolveEditedTargetId(pageDraft.draft.targetId, data.id)}
                       copied={copiedKey === "target"}
                       onCopy={(val) => void handleCopyId(val, "target")}
                     />
@@ -1018,22 +1020,26 @@ function McpDetailView(props: ResourceDetailProps & { data: McpDetail; usage: Co
       const { payload, sentEnv, sentHeaders } = buildMcpUpdatePayload({
         entityId, snap, base, savedArgs: data.args, declaredKeys,
       });
-      const rec = await bridge.invoke<{ id: string }>("ui.mcp.save", payload);
+      const rec = await bridge.invoke<{ id: string; targetId?: string }>("ui.mcp.save", payload);
+      const savedTargetId = resolveSavedTargetId(rec.targetId, resolveEditedTargetId(snap.targetId, rec.id));
       const committed: McpPageDraft = {
         ...snap,
+        targetId: savedTargetId,
         envText: sentEnv ? snap.envText : base.envText,
         headersText: sentHeaders ? snap.headersText : base.headersText,
         secretDrafts: {},
         clearSecretKeys: [],
       };
       if (entityIdRef.current === entityId) {
-        pageDraft.setDraft((prev) => reconcileMcpDraftAfterSave(prev, snap, base, sentEnv, sentHeaders));
+        pageDraft.setDraft((prev) =>
+          reconcileMcpDraftAfterSave(prev, snap, base, sentEnv, sentHeaders, savedTargetId),
+        );
       }
       pageDraft.commit(committed, entityId);
       await onSaved({
         id: rec.id,
         title: trimmedName || rec.id,
-        meta: `${snap.transport.toUpperCase()} · ${snap.targetId.trim() || rec.id}`,
+        meta: `${snap.transport.toUpperCase()} · ${savedTargetId}`,
       });
     } catch (err) {
       const msg = errorText(err);
@@ -1367,11 +1373,16 @@ function McpDetailView(props: ResourceDetailProps & { data: McpDetail; usage: Co
                       value={pageDraft.draft.targetId}
                       onChange={(next) => pageDraft.patchDraft({ targetId: next })}
                       required={false}
+                      placeholder={t("hand.detail.targetIdClearPh", "留空恢复为资源 ID（{id}）", { id: data.id })}
                       resetKey={data.id}
-                      hint=""
+                      hint={
+                        !pageDraft.draft.targetId.trim() && data.targetId !== data.id
+                          ? t("hand.detail.targetIdWillReset", "保存后将恢复为默认资源 ID：{id}", { id: data.id })
+                          : ""
+                      }
                     />
                     <CopyTargetIdButton
-                      value={pageDraft.draft.targetId.trim() || data.targetId}
+                      value={resolveEditedTargetId(pageDraft.draft.targetId, data.id)}
                       copied={copiedKey === "target"}
                       dataAction="copy-mcp-id"
                       onCopy={(val) => void handleCopyId(val, "target")}
