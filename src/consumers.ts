@@ -1,4 +1,4 @@
-import { lstat, readdir } from "node:fs/promises";
+import { readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { invalidArgument, notFound, resolveIdentityNameTemplate } from "@hikoo-core/ai-law-contracts";
 import { checkId, readCatalog, readGroup, readWorkspaceFile, resolveWorkspaceArchived, validateGroup,
@@ -42,14 +42,13 @@ function toolLayer(label: string, tools: readonly Selection[]): ResolveLayer {
 }
 
 async function readTemplateConsumers(home: string) {
-  const parent = join(home, "templates"), dir = join(parent, "groups");
+  const dir = join(home, "templates", "groups");
   const consumers: Pick<LocalConsumer, "ref" | "kindLabel" | "name" | "layers">[] = [];
   let files: string[];
   try {
-    for (const path of [parent, dir]) {
-      if (!(await lstat(path)).isDirectory()) return { consumers, complete: false };
-    }
-    files = (await readdir(dir)).filter(file => file.endsWith(".json")).sort();
+    files = (await readdir(dir, { withFileTypes: true }))
+      .filter(entry => entry.isFile() && entry.name.endsWith(".json"))
+      .map(entry => entry.name).sort();
   } catch (error) {
     return { consumers, complete: (error as NodeJS.ErrnoException).code === "ENOENT" };
   }
@@ -57,12 +56,8 @@ async function readTemplateConsumers(home: string) {
   let complete = true;
   for (const file of files) {
     try {
-      const id = checkId(file.slice(0, -5)), path = join(dir, file);
-      if (!(await lstat(path)).isFile()) {
-        complete = false;
-        continue;
-      }
-      const { name, sharedTools = [], members } = validateGroup(await readJsonFile(path));
+      const id = checkId(file.slice(0, -5));
+      const { name, sharedTools = [], members } = validateGroup(await readJsonFile(join(dir, file)));
       const seatTools = members.flatMap(member => member.disabled === true ? [] : member.tools ?? []);
       consumers.push({ ref: "template:" + id, kindLabel: "项目组模板", name, layers: [toolLayer(name, [...sharedTools, ...seatTools])] });
     } catch {
