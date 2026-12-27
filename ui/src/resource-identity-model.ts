@@ -167,6 +167,30 @@ export function sameMcpSecrets(a: McpPageDraft, b: McpPageDraft): boolean {
   return sameStringRecord(a.secretDrafts, b.secretDrafts) && sameSortedStrings(a.clearSecretKeys, b.clearSecretKeys);
 }
 
+export function findDraftSecretValue(
+  secretDrafts: Readonly<Record<string, string>>,
+  key: string,
+  caseInsensitive = false,
+): string | undefined {
+  if (Object.hasOwn(secretDrafts, key)) return secretDrafts[key];
+  if (!caseInsensitive) return undefined;
+  const lower = key.toLowerCase();
+  for (const [entryKey, value] of Object.entries(secretDrafts)) {
+    if (entryKey.toLowerCase() === lower) return value;
+  }
+  return undefined;
+}
+
+export function hasDraftClearKey(
+  clearSecretKeys: readonly string[],
+  key: string,
+  caseInsensitive = false,
+): boolean {
+  if (!caseInsensitive) return clearSecretKeys.includes(key);
+  const lower = key.toLowerCase();
+  return clearSecretKeys.some((entryKey) => entryKey.toLowerCase() === lower);
+}
+
 export function buildMcpDraftBindings(
   env: readonly McpBindingRow[],
   headers: readonly McpBindingRow[],
@@ -179,19 +203,30 @@ export function buildMcpDraftBindings(
   ];
   if (readOnly) return existingRows;
   const scopeKind: "env" | "header" = draft.transport === "stdio" ? "env" : "header";
+  const caseInsensitive = scopeKind === "header";
+  const normalizeKey = (key: string) => (caseInsensitive ? key.toLowerCase() : key);
   const rawKeysText = scopeKind === "env" ? draft.envText : draft.headersText;
   let parsedKeys: string[];
   try {
-    parsedKeys = credentialKeys(rawKeysText);
+    parsedKeys = credentialKeys(rawKeysText, { caseInsensitive });
   } catch {
     return existingRows;
   }
-  const existingByKey = new Map(
-    existingRows.filter((r) => r.scopeKind === scopeKind).map((r) => [r.key, r]),
+  const existingByKey = new Map<string, ScopedMcpBindingRow>();
+  for (const row of existingRows) {
+    if (row.scopeKind !== scopeKind) continue;
+    const norm = normalizeKey(row.key);
+    const prev = existingByKey.get(norm);
+    if (!prev || (prev.secret === false && row.secret !== false)) {
+      existingByKey.set(norm, row);
+    }
+  }
+  const declaredNormSet = new Set(parsedKeys.map(normalizeKey));
+  const publicRows = existingRows.filter(
+    (r) => r.scopeKind === scopeKind && r.secret === false && !declaredNormSet.has(normalizeKey(r.key)),
   );
-  const publicRows = existingRows.filter((r) => r.scopeKind === scopeKind && r.secret === false);
   const secretRows: ScopedMcpBindingRow[] = parsedKeys.map((key) => {
-    const matched = existingByKey.get(key);
+    const matched = existingByKey.get(normalizeKey(key));
     if (matched && matched.secret !== false) return matched;
     return { key, scopeKind, secret: true, configured: false, hint: "" };
   });
@@ -203,12 +238,13 @@ export function countMissingMcpSecrets(
   secretDrafts: Record<string, string>,
   clearSecretKeys: readonly string[],
 ): number {
-  const clearSet = new Set(clearSecretKeys);
-  return bindings.filter(
-    (r) =>
-      r.secret !== false &&
-      (clearSet.has(r.key) || (!r.configured && !secretDrafts[r.key]?.trim())),
-  ).length;
+  return bindings.filter((r) => {
+    if (r.secret === false) return false;
+    const caseInsensitive = r.scopeKind === "header";
+    const markedClear = hasDraftClearKey(clearSecretKeys, r.key, caseInsensitive);
+    const draftValue = findDraftSecretValue(secretDrafts, r.key, caseInsensitive);
+    return markedClear || (!r.configured && !draftValue?.trim());
+  }).length;
 }
 
 export function buildMcpUpdatePayload(params: {
@@ -220,6 +256,7 @@ export function buildMcpUpdatePayload(params: {
 }): { payload: Record<string, unknown>; sentEnv: boolean; sentHeaders: boolean } {
   const { entityId, snap, base, savedArgs, declaredKeys } = params;
   const transportChanged = snap.transport !== base.transport;
+  const caseInsensitive = snap.transport !== "stdio";
   const trimmedName = snap.name.trim();
   const trimmedTarget = snap.targetId.trim();
   const payload: Record<string, unknown> = {
@@ -250,14 +287,24 @@ export function buildMcpUpdatePayload(params: {
       sentHeaders = true;
     }
   }
-  const declaredSet = new Set(declaredKeys);
+  const declaredLookup = new Map<string, string>();
+  for (const key of declaredKeys) {
+    declaredLookup.set(caseInsensitive ? key.toLowerCase() : key, key);
+  }
   const secretValues: Record<string, string> = {};
   for (const [key, value] of Object.entries(snap.secretDrafts)) {
-    if (declaredSet.has(key) && value.trim()) secretValues[key] = value;
+    const targetKey = declaredLookup.get(caseInsensitive ? key.toLowerCase() : key);
+    if (targetKey && value.trim()) secretValues[targetKey] = value;
   }
-  const clearSecretKeys = snap.clearSecretKeys.filter(
-    (key) => declaredSet.has(key) && !Object.hasOwn(secretValues, key),
-  );
+  const clearSet = new Set<string>();
+  const clearSecretKeys: string[] = [];
+  for (const key of snap.clearSecretKeys) {
+    const targetKey = declaredLookup.get(caseInsensitive ? key.toLowerCase() : key);
+    if (targetKey && !Object.hasOwn(secretValues, targetKey) && !clearSet.has(targetKey)) {
+      clearSet.add(targetKey);
+      clearSecretKeys.push(targetKey);
+    }
+  }
   if (Object.keys(secretValues).length > 0) payload.secretValues = secretValues;
   if (clearSecretKeys.length > 0) payload.clearSecretKeys = clearSecretKeys;
   return { payload, sentEnv, sentHeaders };
@@ -358,6 +405,7 @@ export function buildMcpFormPayload(params: {
       : {}),
   };
   let declaredKeys: string[];
+  const caseInsensitive = params.transport !== "stdio";
   if (params.transport === "stdio") {
     payload.command = params.command.trim();
     payload.args = params.argsText.split(/\r?\n/).filter((line) => line.length > 0);
@@ -367,12 +415,12 @@ export function buildMcpFormPayload(params: {
     payload.env = declaredKeys;
   } else {
     payload.url = params.url.trim();
-    declaredKeys = credentialKeys(params.headersText);
+    declaredKeys = credentialKeys(params.headersText, { caseInsensitive: true });
     payload.headers = declaredKeys;
   }
   const secretValues: Record<string, string> = {};
   for (const key of declaredKeys) {
-    const value = params.secretDrafts[key];
+    const value = findDraftSecretValue(params.secretDrafts, key, caseInsensitive);
     if (value?.trim()) secretValues[key] = value;
   }
   if (Object.keys(secretValues).length > 0) payload.secretValues = secretValues;

@@ -17,6 +17,7 @@ import {
   type McpSecretReadResult,
 } from "../hand-types.js";
 import { t } from "../i18n.js";
+import { findDraftSecretValue, hasDraftClearKey } from "../resource-identity-model.js";
 import { McpTargetPanel } from "./McpTargetPanel.js";
 
 export type ScopedBindingRow = McpBindingRow & { scopeKind: "env" | "header" };
@@ -97,7 +98,6 @@ export function McpSecretsPanel({
           ],
     [draftBindings, mcp.env, mcp.headers],
   );
-  const clearSet = useMemo(() => new Set(clearSecretKeys), [clearSecretKeys]);
   const editingHint = headerHint(allBindings.find((row) => row.key === editingKey));
   const missingSecretKeys = useMemo(
     () =>
@@ -204,10 +204,10 @@ export function McpSecretsPanel({
     if (copiedKey === key) setCopiedKey(null);
   };
 
-  const startEdit = (key: string) => {
+  const startEdit = (row: ScopedBindingRow) => {
     if (readOnly) return;
-    setEditingKey(key);
-    setEditDraft(secretDrafts[key] ?? "");
+    setEditingKey(row.key);
+    setEditDraft(findDraftSecretValue(secretDrafts, row.key, row.scopeKind === "header") ?? "");
     setEditShowPlain(false);
   };
 
@@ -252,8 +252,10 @@ export function McpSecretsPanel({
             {allBindings.map((row) => {
               const isPublic = row.secret === false;
               const isRevealed = Object.hasOwn(revealed, row.key);
-              const hasDraft = !readOnly && Object.hasOwn(secretDrafts, row.key) && secretDrafts[row.key].length > 0;
-              const pendingClear = !readOnly && clearSet.has(row.key);
+              const caseInsensitive = row.scopeKind === "header";
+              const stagedDraft = !readOnly ? (findDraftSecretValue(secretDrafts, row.key, caseInsensitive) ?? "") : "";
+              const hasDraft = stagedDraft.length > 0;
+              const pendingClear = !readOnly && hasDraftClearKey(clearSecretKeys, row.key, caseInsensitive);
               const scopeLabel =
                 row.scopeKind === "env"
                   ? t("hand.secrets.scopeEnv", "环境变量")
@@ -326,7 +328,7 @@ export function McpSecretsPanel({
                                   variant="quiet"
                                   data-action="edit-secret"
                                   disabled={Boolean(busyKey)}
-                                  onClick={() => startEdit(row.key)}
+                                  onClick={() => startEdit(row)}
                                 >
                                   {t("hand.secrets.modify", "修改")}
                                 </Button>
@@ -346,7 +348,7 @@ export function McpSecretsPanel({
                                   variant="quiet"
                                   data-action="edit-secret"
                                   disabled={Boolean(busyKey)}
-                                  onClick={() => startEdit(row.key)}
+                                  onClick={() => startEdit(row)}
                                 >
                                   {t("hand.secrets.modify", "修改")}
                                 </Button>
@@ -374,7 +376,7 @@ export function McpSecretsPanel({
                                 variant="primary"
                                 data-action="enter-secret"
                                 disabled={Boolean(busyKey)}
-                                onClick={() => startEdit(row.key)}
+                                onClick={() => startEdit(row)}
                               >
                                 {t("hand.secrets.enter", "录入密钥")}
                               </Button>
