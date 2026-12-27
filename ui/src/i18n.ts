@@ -487,6 +487,7 @@ const HAND_MESSAGES: MessageBundle = {
   "hand.consumer.identity": { "zh-CN": "身份", en: "Identity" },
   "hand.consumer.member": { "zh-CN": "项目组席位", en: "Group Seat" },
   "hand.consumer.secretary": { "zh-CN": "秘书", en: "Secretary" },
+  "hand.consumer.template": { "zh-CN": "项目组模板", en: "Group Template" },
 
   "hand.guide.title": { "zh-CN": "工具 · 速查指引", en: "Tools · Quick Guide" },
   "hand.guide.sub": {
@@ -699,6 +700,10 @@ const HAND_MESSAGES: MessageBundle = {
   "hand.confirm.affectedConsumers": {
     "zh-CN": "当前在用方（{count}）：{users}",
     en: "Active consumers ({count}): {users}",
+  },
+  "hand.confirm.affectedTemplates": {
+    "zh-CN": "受影响的项目组模板（{count}）：{templates}（删除后按模板建组将失败）",
+    en: "Affected group templates ({count}): {templates} (creating groups from these templates will fail)",
   },
   "hand.filter.originHarness": { "zh-CN": "引擎关联", en: "Engine Linked" },
   "hand.secrets.emptyInline": {

@@ -168,10 +168,15 @@ export function resourceKindLabel(kind: ResourceKind): string {
   return t("hand.kind.combination", "工具组合");
 }
 
+export function isTemplateConsumerRef(ref: string | undefined): boolean {
+  return Boolean(ref?.startsWith("template:"));
+}
+
 export function consumerKindLabel(ref: string | undefined, fallback: string): string {
   if (ref?.startsWith("identity:")) return t("hand.consumer.identity", "身份");
   if (ref?.startsWith("member:")) return t("hand.consumer.member", "项目组席位");
   if (ref?.startsWith("secretary:")) return t("hand.consumer.secretary", "秘书");
+  if (ref?.startsWith("template:")) return t("hand.consumer.template", "项目组模板");
   return fallback;
 }
 

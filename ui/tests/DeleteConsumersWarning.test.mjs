@@ -371,4 +371,75 @@ describe("PLG-09: Skill and Combination delete confirmation queries tooling.cons
 
     assert.equal(confirms.length, 1, "stale tooling.consumers.find after kind switch must not open confirm dialog");
   });
+
+  it("W12-M22: lists saved group templates separately in delete confirmation and retains active/incomplete notices", async () => {
+    const mod = await loadResourceTabHarness();
+    mod.ReactStub.__reset();
+    const confirms = [];
+    let findResponse = {
+      complete: true,
+      users: [{ ref: "template:tpl-dev", label: "项目组模板", name: "研发标准组" }],
+    };
+    mod.__setBridge({
+      invoke: async (method) => {
+        if (method === "tooling.combinations.get") {
+          return { id: "combo-k", name: "组合 K", items: [], userTags: [] };
+        }
+        if (method === "tooling.consumers.find") return findResponse;
+        return {};
+      },
+    });
+
+    const props = {
+      kind: "combination",
+      active: true,
+      skills: [],
+      mcp: [],
+      combinations: [{ id: "combo-k", name: "组合 K", items: [], userTags: [] }],
+      allTags: [],
+      catalogErrors: [],
+      selectedId: "combo-k",
+      detailRefreshTick: 0,
+      onSelectId: () => {},
+      onReloadResources: async () => {},
+      onJump: () => {},
+      onOpenPublish: () => {},
+      onDirtyChange: () => {},
+      onRequestConfirm: (req) => confirms.push(req),
+    };
+
+    mod.ReactStub.__beginRender();
+    mod.ResourceTabView(props);
+    mod.ReactStub.__flushEffects();
+    await new Promise((r) => setTimeout(r, 10));
+
+    mod.ReactStub.__beginRender();
+    const tree = mod.ResourceTabView(props);
+    mod.ReactStub.__flushEffects();
+    await new Promise((r) => setTimeout(r, 10));
+    const detailNode = findNode(tree, (n) => n.type === mod.DetailStub.ResourceDetail);
+    assert.ok(detailNode);
+
+    // Main case: template-only reference -> template listed separately, no empty active-consumer line.
+    detailNode.props.onDeleteCombo("combo-k", "组合 K");
+    await new Promise((r) => setTimeout(r, 10));
+    assert.equal(confirms.length, 1);
+    assert.match(confirms[0].text, /受影响的项目组模板（1）：研发标准组/);
+    assert.doesNotMatch(confirms[0].text, /当前在用方/);
+
+    // Boundary: active user + template + incomplete warning coexist cleanly.
+    findResponse = {
+      complete: false,
+      users: [
+        { ref: "identity:lead", label: "身份", name: "组长身份" },
+        { ref: "template:tpl-dev", label: "项目组模板", name: "研发标准组" },
+      ],
+    };
+    detailNode.props.onDeleteCombo("combo-k", "组合 K");
+    await new Promise((r) => setTimeout(r, 10));
+    assert.equal(confirms.length, 2);
+    assert.match(confirms[1].text, /当前在用方（1）：组长身份/);
+    assert.match(confirms[1].text, /受影响的项目组模板（1）：研发标准组/);
+    assert.match(confirms[1].text, /未能完整读取本地使用方/);
+  });
 });
