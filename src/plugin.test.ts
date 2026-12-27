@@ -859,3 +859,52 @@ test("consumer targets skip empty settings and report resolver problems once", a
   const details = await methods["tooling.consumers.layers"]({ routeId: empty.routeId }, externalPlugin) as ConsumerLayersResult;
   assert.deepEqual([details.skillCount, details.mcpCount, details.toolCount], [0, 0, 0]);
 });
+
+for (const transport of ["http", "sse"]) test("W4-01 " + transport + " header edits preserve the original Vault binding", async t => {
+  const vault = new Map<string, string>();
+  const { home, calls, ui } = await setup(t, ({ method, params }) => {
+    if (method === "mcp.secrets.status") return (params.keys as string[]).map(key => ({ key, configured: vault.has(key) }));
+    if (method === "mcp.secrets.set") vault.set(String(params.key), String(params.value));
+    if (method === "mcp.secrets.delete") vault.delete(String(params.key));
+    if (method === "mcp.secrets.read") assert.fail("Never read credential values");
+  });
+  const config = { name: "Remote", transport, url: "https://example.test/mcp" };
+  const { id } = await ui<{ id: string }>("mcp.save", { ...config, headers: ["Authorization"], secretValues: { Authorization: "first" } });
+  const path = join(home, "mcp", id + ".json"), doc = async () => JSON.parse(await readFile(path, "utf8"));
+  const save = (patch: Params) => ui("mcp.save", { ...config, id, headers: ["authorization"], ...patch });
+  calls.length = 0;
+  await save({});
+  assert.deepEqual(calls, []);
+  assert.deepEqual((await doc()).headers, { Authorization: { $secret: "mcp/" + id + "/Authorization" } });
+  assert.deepEqual((await ui<{ headers: unknown[] }>("mcp.get", { id })).headers,
+    [{ key: "Authorization", secret: true, configured: true, hint: "已配置" }]);
+  await save({ secretValues: { AUTHORIZATION: "second" } });
+  assert.deepEqual([...vault], [["Authorization", "second"]]);
+  const before = await doc();
+  for (const input of [{ headers: ["Authorization", "authorization"] },
+    { secretValues: { authorization: "third" }, clearSecretKeys: ["AUTHORIZATION"] }]) {
+    await assert.rejects(save(input), { code: "INVALID_ARGUMENT" });
+  }
+  assert.deepEqual(await doc(), before);
+  assert.deepEqual([...vault], [["Authorization", "second"]]);
+  await save({ clearSecretKeys: ["authorization"] });
+  assert.equal(vault.size, 0);
+  await save({ secretValues: { authorization: "last" } });
+  await save({ headers: [] });
+  assert.equal(vault.size, 0);
+  assert.deepEqual((await doc()).headers, {});
+  await writeFile(path, JSON.stringify({ ...await doc(), headers: { "X-Token": "plain", Accept: "text/plain" } }));
+  await save({ headers: ["x-token"], secretValues: { "x-token": "new" } });
+  const headers = (await doc()).headers;
+  assert.equal(headers.Accept, "text/plain");
+  assert.equal(Object.keys(headers).filter(key => key.toLowerCase() === "x-token").length, 1);
+  assert.ok(!Object.values(headers).includes("plain"));
+});
+
+test("W4-01 stdio env names still distinguish case", async t => {
+  const { calls, ui } = await setup(t);
+  const input = { name: "Local", transport: "stdio", command: "example" };
+  const { id } = await ui<{ id: string }>("mcp.save", { ...input, env: ["TOKEN"], secretValues: { TOKEN: "test" } });
+  await ui("mcp.save", { ...input, id, env: ["token"] });
+  assert.deepEqual(calls.at(-1), { method: "mcp.secrets.delete", params: { mcpId: id, key: "TOKEN" } });
+});
