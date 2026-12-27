@@ -35,6 +35,7 @@ import {
 import {
   errorText,
   handErrorOverrides,
+  isTemplateConsumerRef,
   resourceKindLabel,
   type BuiltinMcpServerInfo,
   type CatalogErrorEntry,
@@ -546,12 +547,24 @@ export function ResourceTabView({
         .catch(() => ({ complete: false, users: [] }));
       if (reqSeq !== deleteReqSeqRef.current) return;
 
+      const activeUsers = usage.users.filter((u) => !isTemplateConsumerRef(u.ref));
+      const affectedTemplates = usage.users.filter((u) => isTemplateConsumerRef(u.ref));
       const consumerParts = [
-        usage.users.length > 0
+        activeUsers.length > 0
           ? t("hand.confirm.affectedConsumers", "当前在用方（{count}）：{users}", {
-              count: usage.users.length,
-              users: usage.users.map((u) => u.name).join("、"),
+              count: activeUsers.length,
+              users: activeUsers.map((u) => u.name).join("、"),
             })
+          : "",
+        affectedTemplates.length > 0
+          ? t(
+              "hand.confirm.affectedTemplates",
+              "受影响的项目组模板（{count}）：{templates}（删除后按模板建组将失败）",
+              {
+                count: affectedTemplates.length,
+                templates: affectedTemplates.map((u) => u.name).join("、"),
+              },
+            )
           : "",
         !usage.complete ? t("hand.detail.incompleteConsumers", "未能完整读取本地使用方，引用列表可能不完整。") : "",
       ];

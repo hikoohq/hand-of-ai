@@ -327,7 +327,10 @@ function SkillDetailView(props: ResourceDetailProps & { data: SkillDetail; usage
   const summary = skills.find((s) => s.id === data.id);
   const marketCategories = readItemMarketCategories(data.marketCategories?.length ? data : (summary ?? data));
   const fromMarket = Boolean(data.fromMarket ?? summary?.fromMarket);
-  const serverTags = useMemo(() => readItemUserTags(summary ?? data), [data, summary]);
+  const serverTags = useMemo(
+    () => (Array.isArray(data.userTags) ? readItemUserTags(data) : readItemUserTags(summary ?? data)),
+    [data, summary],
+  );
 
   const serverDraft = useMemo<SkillPageDraft>(
     () => ({ name: data.name, targetId: data.targetId, content: data.content, userTags: [...serverTags] }),
@@ -403,12 +406,14 @@ function SkillDetailView(props: ResourceDetailProps & { data: SkillDetail; usage
     if (!bridge || saving || !dirty) return;
     const snap = pageDraft.draft;
     setSaveError(null);
-    const tagErr = validateUserTagsDraft(snap.userTags);
-    if (tagErr) {
-      setSaveError(tagErr);
-      toast.push({ tone: "error", text: tagErr });
-      setSubTab("tagsSource");
-      return;
+    if (tagsDirty) {
+      const tagErr = validateUserTagsDraft(snap.userTags);
+      if (tagErr) {
+        setSaveError(tagErr);
+        toast.push({ tone: "error", text: tagErr });
+        setSubTab("tagsSource");
+        return;
+      }
     }
 
     const entityId = data.id;
@@ -471,7 +476,7 @@ function SkillDetailView(props: ResourceDetailProps & { data: SkillDetail; usage
         ...(trimmedName ? { name: trimmedName } : {}),
         ...(trimmedTarget ? { targetId: trimmedTarget } : {}),
         content: snap.content,
-        userTags: [...snap.userTags],
+        ...(tagsDirty ? { userTags: [...snap.userTags] } : {}),
       });
       pageDraft.commit(snap, entityId);
       await onSaved({
