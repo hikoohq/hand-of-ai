@@ -37,6 +37,7 @@ import {
   buildMcpFormValidationIssues,
   buildSkillFormPayload,
   buildSkillFormValidationIssues,
+  findDraftSecretValue,
   mergeSkillInspectDraft,
   readDanglingCombinationsFromError,
   suggestNonCollidingResourceId,
@@ -635,15 +636,19 @@ export function McpFormPane({
   const parsedKeys = useMemo(() => {
     const raw = transport === "stdio" ? envText : headersText;
     try {
-      return credentialKeys(raw);
+      return credentialKeys(raw, { caseInsensitive: transport !== "stdio" });
     } catch {
       return [];
     }
   }, [envText, headersText, transport]);
 
   const updateSecretDraft = (key: string, value: string) => {
-    const next = { ...secretDraftsRef.current, [key]: value };
-    if (!value) delete next[key];
+    const caseInsensitive = transport !== "stdio";
+    const next: Record<string, string> = {};
+    for (const [k, v] of Object.entries(secretDraftsRef.current)) {
+      if (caseInsensitive ? k.toLowerCase() !== key.toLowerCase() : k !== key) next[k] = v;
+    }
+    if (value) next[key] = value;
     secretDraftsRef.current = next;
     setSecretDrafts(next);
   };
@@ -657,15 +662,16 @@ export function McpFormPane({
   const mcpUrlError =
     transport !== "stdio" && (submitAttempted || url.trim().length > 0) ? mcpUrlRawError : undefined;
   const mcpCredKeyError = useMemo(() => {
+    void locale;
     const raw = transport === "stdio" ? envText : headersText;
     if (!raw.trim()) return undefined;
     try {
-      credentialKeys(raw);
+      credentialKeys(raw, { caseInsensitive: transport !== "stdio" });
       return undefined;
     } catch (err) {
       return errorText(err);
     }
-  }, [envText, headersText, transport]);
+  }, [envText, headersText, locale, transport]);
 
   const mcpIdCheck = useMemo(
     () =>
@@ -1012,7 +1018,7 @@ export function McpFormPane({
                               className="sp-input sp-input--mono"
                               type={plain ? "text" : "password"}
                               autoComplete="off"
-                              value={secretDrafts[key] ?? ""}
+                              value={findDraftSecretValue(secretDrafts, key, transport !== "stdio") ?? ""}
                               placeholder={t("hand.form.secretLaterPh", "留空可稍后在 MCP 详情页录入")}
                               onChange={(e) => updateSecretDraft(key, e.target.value)}
                             />

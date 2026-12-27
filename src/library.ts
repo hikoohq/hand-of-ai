@@ -592,13 +592,42 @@ export class OpenLibrary {
             ...Object.fromEntries(Object.entries(old).filter(([, v]) => typeof v === "string")),
             ...keys(input, id),
           };
+    const headers = previous && previous.type !== "stdio" && transport !== "stdio" ? { ...previous.headers } : {};
+    const original = new Map<string, string>();
+    for (const key of secretKeys(headers)) {
+      const lower = key.toLowerCase();
+      if (original.has(lower)) throw invalidArgument("存在多个同名请求头密钥，无法确定要保留的绑定。", { key });
+      original.set(lower, key);
+    }
+    for (const [key, value] of Object.entries(headers)) {
+      if (typeof value !== "string") continue;
+      const lower = key.toLowerCase(), bound = original.get(lower);
+      if (bound && typeof headers[bound] !== "string") delete headers[key];
+      else original.set(lower, key);
+    }
+    const resolveKey = (key: string) => transport === "stdio" ? key : original.get(key.toLowerCase()) ?? key;
+    let names = p.headers;
+    if (transport !== "stdio" && Array.isArray(names)) {
+      const seen = new Set<string>();
+      names = names.map(key => {
+        if (typeof key !== "string") throw invalidArgument("Expected a header name.");
+        const lower = key.toLowerCase();
+        if (seen.has(lower)) throw invalidArgument("请求头名称重复。", { key });
+        seen.add(lower);
+        if (!original.has(lower)) original.set(lower, key);
+        return resolveKey(key);
+      });
+    }
     const record = transport === "stdio"
       ? bindings(p.env, previous?.type === "stdio" ? previous.env : {})
-      : bindings(p.headers, previous && previous.type !== "stdio" ? previous.headers : {});
+      : bindings(names, headers);
     const prevSecretKeys = previous ? secretKeys(mcpBindings(previous)) : [];
     const nextSecretKeys = new Set(secretKeys(record));
-    const secretValues = p.secretValues === undefined ? [] : Object.entries(object(p.secretValues, "secretValues"));
-    const clearSecretKeys = new Set(p.clearSecretKeys);
+    const secretValues = p.secretValues === undefined ? [] : Object.entries(object(p.secretValues, "secretValues"))
+      .map(([key, value]) => [resolveKey(key), value] as const);
+    if (new Set(secretValues.map(([key]) => key)).size !== secretValues.length)
+      throw invalidArgument("同一请求头不能设置多个密钥值。");
+    const clearSecretKeys = new Set(p.clearSecretKeys?.map(resolveKey));
     for (const key of [...clearSecretKeys, ...secretValues.map(([key]) => key)]) {
       if (!nextSecretKeys.has(key)) {
         throw invalidArgument("密钥名称未在当前 MCP 配置中声明，请核对名称拼写后再保存。", {
