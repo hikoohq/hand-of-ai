@@ -85,6 +85,8 @@ export function handErrorOverrides(): VortexErrorOverrides {
     },
     COMBINATION_CONFLICT: () =>
       t("hand.err.combinationConflict", "组合没能保存，因为它在别处刚被修改过。请刷新并核对最新内容后再保存。"),
+    SKILL_CONTENT_CONFLICT: () =>
+      t("hand.err.skillContentConflict", "SKILL.md 磁盘正文已被更新，已保留你的草稿。请核对下方差异后合并保存或采用最新版。"),
     UNRECOGNIZED_MCP_CREDENTIAL_KEY: () =>
       t("hand.err.unrecognizedCredKey", "密钥名称未在当前 MCP 配置中声明，请核对名称拼写后再保存。"),
     SKILL_SYMLINK_ESCAPE: (e) => {

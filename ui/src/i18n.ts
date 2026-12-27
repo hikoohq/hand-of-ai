@@ -727,6 +727,40 @@ const HAND_MESSAGES: MessageBundle = {
   "hand.target.diagShort": { "zh-CN": "执行目标核验与摘要诊断", en: "Target Verification & Digest" },
   "hand.target.approvedShort": { "zh-CN": "已签认", en: "Approved" },
   "hand.target.sumPending": { "zh-CN": "待签认", en: "Unapproved" },
+  "hand.err.skillContentConflict": {
+    "zh-CN": "SKILL.md 磁盘正文已被更新，已保留你的草稿。请核对下方差异后合并保存或采用最新版。",
+    en: "SKILL.md was updated on disk. Your draft has been kept — review the diff below to merge or adopt the latest version.",
+  },
+  "hand.skillConflict.bgTitle": {
+    "zh-CN": "磁盘上的 SKILL.md 已更新",
+    en: "SKILL.md was updated on disk",
+  },
+  "hand.skillConflict.bgText": {
+    "zh-CN": "检测到该 Skill 正文在后台发生了变更（例如市场升级），你的未保存草稿已保留。保存前请先核对差异。",
+    en: "This Skill's content changed in the background (for example after a market upgrade). Your unsaved draft is preserved — review the diff before saving.",
+  },
+  "hand.skillConflict.openDiffBtn": { "zh-CN": "查看差异并合并", en: "Review Diff & Merge" },
+  "hand.skillConflict.title": {
+    "zh-CN": "SKILL.md 正文冲突 — 请核对差异后合并",
+    en: "SKILL.md Content Conflict — Review & Merge",
+  },
+  "hand.skillConflict.desc": {
+    "zh-CN": "磁盘文件在你开始编辑后已更新，本地草稿已完整保留。可直接在下方编辑框合并内容，再点击「保存合并结果」。",
+    en: "The file on disk changed after you started editing. Your draft is preserved — edit the merged result in the box below, then click Save Merged Content.",
+  },
+  "hand.skillConflict.legendDisk": { "zh-CN": "− 磁盘最新版 ({count} 行)", en: "− Latest on disk ({count})" },
+  "hand.skillConflict.legendDraft": { "zh-CN": "+ 我的草稿 ({count} 行)", en: "+ Your draft ({count})" },
+  "hand.skillConflict.legendEqual": { "zh-CN": "正文已与磁盘一致", en: "Matches latest on disk" },
+  "hand.skillConflict.diffAria": { "zh-CN": "SKILL.md 磁盘最新版与本地草稿差异对比", en: "Diff between latest on-disk SKILL.md and local draft" },
+  "hand.skillConflict.copyDiskBtn": { "zh-CN": "复制磁盘最新版", en: "Copy Latest" },
+  "hand.skillConflict.copiedDisk": { "zh-CN": "已复制磁盘最新版 SKILL.md 到剪贴板。", en: "Copied latest on-disk SKILL.md to clipboard." },
+  "hand.skillConflict.copyDiskFail": { "zh-CN": "未能写入剪贴板，请直接从上方差异区复制。", en: "Could not write to clipboard. Copy directly from the diff view above." },
+  "hand.skillConflict.adoptDiskBtn": { "zh-CN": "采用磁盘最新版", en: "Adopt Latest" },
+  "hand.skillConflict.adoptedDisk": {
+    "zh-CN": "已采用磁盘最新版 SKILL.md，其余基础信息与标签修改均已保留。",
+    en: "Adopted latest on-disk SKILL.md while preserving your other edits.",
+  },
+  "hand.skillConflict.saveMergedBtn": { "zh-CN": "保存合并结果", en: "Save Merged Content" },
 };
 
 i18n.register(HAND_MESSAGES);

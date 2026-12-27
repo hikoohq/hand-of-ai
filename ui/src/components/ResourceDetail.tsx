@@ -62,6 +62,11 @@ import {
   type McpPageDraft,
   type SkillPageDraft,
 } from "../resource-identity-model.js";
+import {
+  computeSkillContentDiff,
+  parseSkillContentConflict,
+  type SkillContentConflictInfo,
+} from "../skill-content-diff.js";
 import type { ComboPreviewEntry } from "./ComboItemPreview.js";
 import { ComboToolRow, type ComboToolRowActions } from "./ComboToolRow.js";
 import { McpCwdField, McpStdioSplitBar } from "./McpCwdField.js";
@@ -321,6 +326,12 @@ function SkillDetailView(props: ResourceDetailProps & { data: SkillDetail; usage
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [copiedKey, setCopiedKey] = useState<"target" | "resource" | null>(null);
+  const [contentConflict, setContentConflict] = useState<SkillContentConflictInfo | null>(null);
+  const [editBase, setEditBase] = useState<{ entityId: string; revision: string; content: string }>(() => ({
+    entityId: data.id,
+    revision: data.contentRevision ?? "",
+    content: data.content,
+  }));
   const copiedTimerRef = useRef<number | null>(null);
   const readOnly = Boolean(data.harnessSource);
 
@@ -341,9 +352,37 @@ function SkillDetailView(props: ResourceDetailProps & { data: SkillDetail; usage
         : sameSkillBasic(a, b) && deepEqualSlice(a.userTags, b.userTags),
   });
 
+  // Synchronously reset editBase & conflict on entity switch; while viewing the same Skill,
+  // advance editBase ONLY when the user has not edited SKILL.md content so background upgrades
+  // never silently bypass optimistic revision protection.
+  if (editBase.entityId !== data.id) {
+    setEditBase({ entityId: data.id, revision: data.contentRevision ?? "", content: data.content });
+    if (contentConflict) setContentConflict(null);
+  }
+  useEffect(() => {
+    if (editBase.entityId !== data.id) return;
+    const incomingRev = data.contentRevision ?? "";
+    if (incomingRev && incomingRev !== editBase.revision && pageDraft.draft.content === editBase.content) {
+      setEditBase({ entityId: data.id, revision: incomingRev, content: data.content });
+      setContentConflict(null);
+    }
+  }, [data.id, data.content, data.contentRevision, editBase.entityId, editBase.revision, editBase.content, pageDraft.draft.content]);
+
   const basicDirty = !readOnly && !sameSkillBasic(pageDraft.draft, pageDraft.baseline);
   const tagsDirty = !deepEqualSlice(pageDraft.draft.userTags, pageDraft.baseline.userTags);
   const dirty = pageDraft.dirty;
+  const hasBackgroundDiskUpdate =
+    !readOnly &&
+    !contentConflict &&
+    editBase.entityId === data.id &&
+    Boolean(data.contentRevision) &&
+    Boolean(editBase.revision) &&
+    data.contentRevision !== editBase.revision &&
+    pageDraft.draft.content !== data.content;
+  const conflictDiff = useMemo(
+    () => (contentConflict ? computeSkillContentDiff(contentConflict.content, pageDraft.draft.content) : null),
+    [contentConflict, pageDraft.draft.content],
+  );
 
   useEffect(() => { setSaveError(null); }, [data.id, pageDraft.changeToken]);
   useEffect(() => {
@@ -399,8 +438,8 @@ function SkillDetailView(props: ResourceDetailProps & { data: SkillDetail; usage
     return list;
   }, [basicDirty, locale, tagsDirty]);
 
-  const handleSaveSkill = async () => {
-    if (!bridge || saving || !dirty) return;
+  const handleSaveSkill = async (overrideExpectedRevision?: string) => {
+    if (!bridge || saving || (!dirty && !overrideExpectedRevision)) return;
     const snap = pageDraft.draft;
     setSaveError(null);
     const tagErr = validateUserTagsDraft(snap.userTags);
@@ -412,7 +451,7 @@ function SkillDetailView(props: ResourceDetailProps & { data: SkillDetail; usage
     }
 
     const entityId = data.id;
-    if (readOnly || (!basicDirty && tagsDirty)) {
+    if (!overrideExpectedRevision && (readOnly || (!basicDirty && tagsDirty))) {
       if (!tagsDirty) return;
       setSaving(true);
       try {
@@ -420,7 +459,7 @@ function SkillDetailView(props: ResourceDetailProps & { data: SkillDetail; usage
           id: entityId,
           userTags: [...snap.userTags],
         });
-        pageDraft.commit(snap, entityId);
+        pageDraft.commit(snap, entityId, snap);
         await onSaved({
           id: rec.id,
           title: data.name,
@@ -461,31 +500,76 @@ function SkillDetailView(props: ResourceDetailProps & { data: SkillDetail; usage
       window.requestAnimationFrame(() => focusFormField(`${idPrefix}-content`));
       return;
     }
+    const expectedContentRevision =
+      overrideExpectedRevision ??
+      (editBase.entityId === entityId && editBase.revision ? editBase.revision : data.contentRevision || undefined);
     setSaving(true);
     try {
       const trimmedTarget = snap.targetId.trim();
-      const rec = await bridge.invoke<{ id: string }>("ui.skills.save", {
+      const rec = await bridge.invoke<{ id: string; contentRevision?: string }>("ui.skills.save", {
         id: entityId,
         create: false,
         source: "content",
         ...(trimmedName ? { name: trimmedName } : {}),
         ...(trimmedTarget ? { targetId: trimmedTarget } : {}),
         content: snap.content,
+        ...(expectedContentRevision ? { expectedContentRevision } : {}),
         userTags: [...snap.userTags],
       });
-      pageDraft.commit(snap, entityId);
+      setEditBase({
+        entityId,
+        revision: rec.contentRevision ?? expectedContentRevision ?? data.contentRevision ?? "",
+        content: snap.content,
+      });
+      setContentConflict(null);
+      pageDraft.commit(snap, entityId, snap);
       await onSaved({
         id: rec.id,
         title: trimmedName || data.name,
         meta: trimmedTarget || rec.id,
       });
     } catch (err) {
+      const conflict = parseSkillContentConflict(err);
       const msg = errorText(err);
-      setSaveError(msg);
-      toast.push({ tone: "error", text: msg });
+      if (conflict) {
+        setContentConflict(conflict);
+        setSubTab("basic");
+        setSaveError(msg);
+        toast.push({ tone: "warn", text: msg });
+      } else {
+        setSaveError(msg);
+        toast.push({ tone: "error", text: msg });
+      }
     } finally {
       setSaving(false);
     }
+  };
+
+  const handleAdoptDiskContent = () => {
+    if (!contentConflict) return;
+    setEditBase({
+      entityId: data.id,
+      revision: contentConflict.contentRevision,
+      content: contentConflict.content,
+    });
+    pageDraft.patchDraft({ content: contentConflict.content });
+    setContentConflict(null);
+    setSaveError(null);
+    toast.push({
+      tone: "info",
+      text: t("hand.skillConflict.adoptedDisk", "已采用磁盘最新版 SKILL.md，其余基础信息与标签修改均已保留。"),
+    });
+  };
+
+  const handleCopyDiskContent = async () => {
+    if (!contentConflict) return;
+    const ok = await copyTextToClipboard(contentConflict.content);
+    toast.push({
+      tone: ok ? "ok" : "warn",
+      text: ok
+        ? t("hand.skillConflict.copiedDisk", "已复制磁盘最新版 SKILL.md 到剪贴板。")
+        : t("hand.skillConflict.copyDiskFail", "未能写入剪贴板，请直接从上方差异区复制。"),
+    });
   };
 
   const panelClass = `spc-panel hand-detail-cards${justCreated ? " spc-unlock-enter" : ""}`;
@@ -670,6 +754,111 @@ function SkillDetailView(props: ResourceDetailProps & { data: SkillDetail; usage
                     />
                   </div>
                 </div>
+                {hasBackgroundDiskUpdate && (
+                  <Notice
+                    tone="warn"
+                    title={t("hand.skillConflict.bgTitle", "磁盘上的 SKILL.md 已更新")}
+                    text={t(
+                      "hand.skillConflict.bgText",
+                      "检测到该 Skill 正文在后台发生了变更（例如市场升级），你的未保存草稿已保留。保存前请先核对差异。",
+                    )}
+                    actions={
+                      <Button
+                        size="small"
+                        data-action="skill-open-conflict-diff"
+                        onClick={() =>
+                          setContentConflict({
+                            id: data.id,
+                            content: data.content,
+                            contentRevision: data.contentRevision,
+                          })
+                        }
+                      >
+                        {t("hand.skillConflict.openDiffBtn", "查看差异并合并")}
+                      </Button>
+                    }
+                  />
+                )}
+                {contentConflict && conflictDiff && (
+                  <div className="hand-skill-conflict-card" data-skill-content-conflict="true">
+                    <div className="hand-skill-conflict-head">
+                      <h4 className="hand-skill-conflict-title">
+                        {t("hand.skillConflict.title", "SKILL.md 正文冲突 — 请核对差异后合并")}
+                      </h4>
+                      <div className="hand-skill-conflict-stats">
+                        {conflictDiff.equal ? (
+                          <span className="hand-skill-conflict-pill hand-skill-conflict-pill--equal">
+                            {t("hand.skillConflict.legendEqual", "正文已与磁盘一致")}
+                          </span>
+                        ) : (
+                          <>
+                            <span className="hand-skill-conflict-pill hand-skill-conflict-pill--disk">
+                              {t("hand.skillConflict.legendDisk", "− 磁盘最新版 ({count} 行)", {
+                                count: conflictDiff.diskOnlyCount,
+                              })}
+                            </span>
+                            <span className="hand-skill-conflict-pill hand-skill-conflict-pill--draft">
+                              {t("hand.skillConflict.legendDraft", "+ 我的草稿 ({count} 行)", {
+                                count: conflictDiff.draftOnlyCount,
+                              })}
+                            </span>
+                          </>
+                        )}
+                      </div>
+                    </div>
+                    <p className="hand-skill-conflict-desc">
+                      {t(
+                        "hand.skillConflict.desc",
+                        "磁盘文件在你开始编辑后已更新，本地草稿已完整保留。可直接在下方编辑框合并内容，再点击「保存合并结果」。",
+                      )}
+                    </p>
+                    <div
+                      className="hand-skill-conflict-diff sp-selectable"
+                      role="region"
+                      aria-label={t("hand.skillConflict.diffAria", "SKILL.md 磁盘最新版与本地草稿差异对比")}
+                    >
+                      {conflictDiff.lines.map((line, idx) => (
+                        <div
+                          key={`${line.kind}-${idx}`}
+                          className={`hand-skill-conflict-line hand-skill-conflict-line--${line.kind}`}
+                        >
+                          <span className="hand-skill-conflict-gutter" aria-hidden="true">
+                            {line.kind === "disk" ? "−" : line.kind === "draft" ? "+" : " "}
+                          </span>
+                          <span>{line.text || " "}</span>
+                        </div>
+                      ))}
+                    </div>
+                    <div className="hand-skill-conflict-actions">
+                      <Button
+                        size="small"
+                        variant="quiet"
+                        data-action="skill-conflict-copy-disk"
+                        disabled={saving}
+                        onClick={() => void handleCopyDiskContent()}
+                      >
+                        {t("hand.skillConflict.copyDiskBtn", "复制磁盘最新版")}
+                      </Button>
+                      <Button
+                        size="small"
+                        data-action="skill-conflict-adopt-disk"
+                        disabled={saving}
+                        onClick={handleAdoptDiskContent}
+                      >
+                        {t("hand.skillConflict.adoptDiskBtn", "采用磁盘最新版")}
+                      </Button>
+                      <Button
+                        size="small"
+                        variant="primary"
+                        data-action="skill-conflict-save-merged"
+                        busy={saving}
+                        onClick={() => void handleSaveSkill(contentConflict.contentRevision)}
+                      >
+                        {t("hand.skillConflict.saveMergedBtn", "保存合并结果")}
+                      </Button>
+                    </div>
+                  </div>
+                )}
                 <Field
                   label={
                     <>
@@ -759,9 +948,11 @@ function SkillDetailView(props: ResourceDetailProps & { data: SkillDetail; usage
         dirtySections={dirtySections}
         errorText={saveError}
         changeToken={pageDraft.changeToken}
-        onSave={handleSaveSkill}
+        onSave={() => void handleSaveSkill()}
         onReset={() => {
           setSaveError(null);
+          setContentConflict(null);
+          setEditBase({ entityId: data.id, revision: data.contentRevision ?? "", content: data.content });
           pageDraft.reset();
         }}
       />
