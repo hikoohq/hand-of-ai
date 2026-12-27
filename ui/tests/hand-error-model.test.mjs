@@ -24,7 +24,17 @@ const { outputFiles } = await build({
   }],
 });
 const handModelUrl = `data:text/javascript;base64,${Buffer.from(outputFiles[0].text).toString("base64")}`;
-const { errorText, credentialKeys, mcpUrlErrorMessage, parseSkillContentConflict, computeSkillContentDiff } = await import(handModelUrl);
+const {
+  errorText,
+  credentialKeys,
+  mcpUrlErrorMessage,
+  parseSkillContentConflict,
+  computeSkillContentDiff,
+  createSkillEditBase,
+  syncSkillEditBaseOnServerData,
+  adoptSkillConflictDiskContent,
+  resolveEffectiveSkillServerContent,
+} = await import(handModelUrl);
 
 test("Hand explains save conflicts and invalid working directories in the selected language", (t) => {
   const initialLocale = i18n.get();
@@ -169,4 +179,41 @@ test("W7-17: parses SKILL_CONTENT_CONFLICT details, localizes message, and compu
   assert.equal(diff.diskOnlyCount, 1);
   assert.equal(diff.draftOnlyCount, 1);
   assert.equal(computeSkillContentDiff("a\r\nb", "a\nb").equal, true);
+
+  // M1 path 1: undoing A -> X -> A while disk is B/revB must NOT advance editBase to revB
+  const baseA = createSkillEditBase("review-skill", "rev-a", "A");
+  const afterUndo = syncSkillEditBaseOnServerData(baseA, {
+    entityId: "review-skill",
+    dataRevision: "rev-b",
+    dataContent: "B",
+    draftContent: "A",
+    hasConflict: false,
+  });
+  assert.equal(afterUndo.revision, "rev-a");
+  assert.equal(afterUndo.content, "A");
+
+  // M1 path 2: adopting disk B/revB must NOT let stale A/revA detail read-back pull editBase or server content backwards
+  const adoptedB = adoptSkillConflictDiskContent(baseA, { id: "review-skill", content: "B", contentRevision: "rev-b" }, "rev-a");
+  assert.equal(adoptedB.revision, "rev-b");
+  assert.equal(
+    resolveEffectiveSkillServerContent(adoptedB, { id: "review-skill", content: "A", contentRevision: "rev-a" }),
+    "B",
+  );
+  const afterStaleRead = syncSkillEditBaseOnServerData(adoptedB, {
+    entityId: "review-skill",
+    dataRevision: "rev-a",
+    dataContent: "A",
+    draftContent: "B2",
+    hasConflict: false,
+  });
+  assert.equal(afterStaleRead.revision, "rev-b");
+  // Clean draft actually adopting a fresh revision advances editBase
+  const syncedC = syncSkillEditBaseOnServerData(adoptedB, {
+    entityId: "review-skill",
+    dataRevision: "rev-c",
+    dataContent: "C",
+    draftContent: "C",
+    hasConflict: false,
+  });
+  assert.equal(syncedC.revision, "rev-c");
 });

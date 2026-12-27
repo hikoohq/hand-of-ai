@@ -4,6 +4,109 @@ export interface SkillContentConflictInfo {
   readonly contentRevision: string;
 }
 
+export interface SkillEditBaseState {
+  readonly entityId: string;
+  readonly revision: string;
+  readonly content: string;
+  /** Earlier revisions already superseded locally (adopt/save) so stale detail props cannot pull editBase backwards. */
+  readonly supersededRevisions?: readonly string[];
+}
+
+export function createSkillEditBase(entityId: string, revision: string, content: string): SkillEditBaseState {
+  return { entityId, revision, content };
+}
+
+function collectSupersededRevisions(
+  prev: SkillEditBaseState,
+  currentDataRevision: string,
+  nextRevision: string,
+): readonly string[] | undefined {
+  const set = new Set<string>(prev.supersededRevisions ?? []);
+  if (prev.revision && prev.revision !== nextRevision) set.add(prev.revision);
+  if (currentDataRevision && currentDataRevision !== nextRevision) set.add(currentDataRevision);
+  set.delete(nextRevision);
+  return set.size > 0 ? [...set] : undefined;
+}
+
+export function adoptSkillConflictDiskContent(
+  prev: SkillEditBaseState,
+  conflict: SkillContentConflictInfo,
+  currentDataRevision: string,
+): SkillEditBaseState {
+  const supersededRevisions = collectSupersededRevisions(prev, currentDataRevision, conflict.contentRevision);
+  return {
+    entityId: prev.entityId,
+    revision: conflict.contentRevision,
+    content: conflict.content,
+    ...(supersededRevisions ? { supersededRevisions } : {}),
+  };
+}
+
+export function commitSkillSavedRevision(
+  prev: SkillEditBaseState,
+  savedRevision: string,
+  savedContent: string,
+  currentDataRevision: string,
+): SkillEditBaseState {
+  const supersededRevisions = collectSupersededRevisions(prev, currentDataRevision, savedRevision);
+  return {
+    entityId: prev.entityId,
+    revision: savedRevision,
+    content: savedContent,
+    ...(supersededRevisions ? { supersededRevisions } : {}),
+  };
+}
+
+/** Prevents stale detail props from overwriting an already adopted or saved SKILL.md revision. */
+export function resolveEffectiveSkillServerContent(
+  editBase: SkillEditBaseState,
+  data: { readonly id: string; readonly content: string; readonly contentRevision?: string },
+): string {
+  const incomingRev = data.contentRevision ?? "";
+  if (
+    editBase.entityId === data.id &&
+    incomingRev &&
+    editBase.supersededRevisions?.includes(incomingRev)
+  ) {
+    return editBase.content;
+  }
+  return data.content;
+}
+
+/**
+ * Advances editBase ONLY when no conflict is active, the incoming server revision is not a stale
+ * superseded revision, and the draft actually matches the incoming server content.
+ * Reverting a dirty draft back to old content (A -> X -> A while disk is B) never advances editBase.
+ */
+export function syncSkillEditBaseOnServerData(
+  editBase: SkillEditBaseState,
+  input: {
+    readonly entityId: string;
+    readonly dataRevision: string;
+    readonly dataContent: string;
+    readonly draftContent: string;
+    readonly hasConflict: boolean;
+  },
+): SkillEditBaseState {
+  if (editBase.entityId !== input.entityId || input.hasConflict || !input.dataRevision) {
+    return editBase;
+  }
+  if (editBase.supersededRevisions?.includes(input.dataRevision)) {
+    return editBase;
+  }
+  if (input.dataRevision === editBase.revision) {
+    return editBase.supersededRevisions
+      ? { entityId: editBase.entityId, revision: editBase.revision, content: editBase.content }
+      : editBase;
+  }
+  if (input.draftContent === input.dataContent) {
+    return { entityId: input.entityId, revision: input.dataRevision, content: input.dataContent };
+  }
+  return editBase.supersededRevisions
+    ? { entityId: editBase.entityId, revision: editBase.revision, content: editBase.content }
+    : editBase;
+}
+
 export interface SkillDiffLine {
   readonly kind: "same" | "disk" | "draft";
   readonly text: string;

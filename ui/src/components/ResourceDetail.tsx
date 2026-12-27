@@ -63,9 +63,15 @@ import {
   type SkillPageDraft,
 } from "../resource-identity-model.js";
 import {
+  adoptSkillConflictDiskContent,
+  commitSkillSavedRevision,
   computeSkillContentDiff,
+  createSkillEditBase,
   parseSkillContentConflict,
+  resolveEffectiveSkillServerContent,
+  syncSkillEditBaseOnServerData,
   type SkillContentConflictInfo,
+  type SkillEditBaseState,
 } from "../skill-content-diff.js";
 import type { ComboPreviewEntry } from "./ComboItemPreview.js";
 import { ComboToolRow, type ComboToolRowActions } from "./ComboToolRow.js";
@@ -327,11 +333,9 @@ function SkillDetailView(props: ResourceDetailProps & { data: SkillDetail; usage
   const [saveError, setSaveError] = useState<string | null>(null);
   const [copiedKey, setCopiedKey] = useState<"target" | "resource" | null>(null);
   const [contentConflict, setContentConflict] = useState<SkillContentConflictInfo | null>(null);
-  const [editBase, setEditBase] = useState<{ entityId: string; revision: string; content: string }>(() => ({
-    entityId: data.id,
-    revision: data.contentRevision ?? "",
-    content: data.content,
-  }));
+  const [editBase, setEditBase] = useState<SkillEditBaseState>(() =>
+    createSkillEditBase(data.id, data.contentRevision ?? "", data.content),
+  );
   const copiedTimerRef = useRef<number | null>(null);
   const readOnly = Boolean(data.harnessSource);
 
@@ -340,9 +344,10 @@ function SkillDetailView(props: ResourceDetailProps & { data: SkillDetail; usage
   const fromMarket = Boolean(data.fromMarket ?? summary?.fromMarket);
   const serverTags = useMemo(() => readItemUserTags(summary ?? data), [data, summary]);
 
+  const effectiveServerContent = resolveEffectiveSkillServerContent(editBase, data);
   const serverDraft = useMemo<SkillPageDraft>(
-    () => ({ name: data.name, targetId: data.targetId, content: data.content, userTags: [...serverTags] }),
-    [data.content, data.name, data.targetId, serverTags],
+    () => ({ name: data.name, targetId: data.targetId, content: effectiveServerContent, userTags: [...serverTags] }),
+    [effectiveServerContent, data.name, data.targetId, serverTags],
   );
   const pageDraft = usePageDraftState(serverDraft, {
     entityKey: data.id,
@@ -352,33 +357,21 @@ function SkillDetailView(props: ResourceDetailProps & { data: SkillDetail; usage
         : sameSkillBasic(a, b) && deepEqualSlice(a.userTags, b.userTags),
   });
 
-  // Synchronously reset editBase & conflict on entity switch; while viewing the same Skill,
-  // advance editBase ONLY when the user has not edited SKILL.md content so background upgrades
-  // never silently bypass optimistic revision protection.
-  if (editBase.entityId !== data.id) {
-    setEditBase({ entityId: data.id, revision: data.contentRevision ?? "", content: data.content });
-    if (contentConflict) setContentConflict(null);
-  }
   useEffect(() => {
-    if (editBase.entityId !== data.id) return;
-    const incomingRev = data.contentRevision ?? "";
-    if (incomingRev && incomingRev !== editBase.revision && pageDraft.draft.content === editBase.content) {
-      setEditBase({ entityId: data.id, revision: incomingRev, content: data.content });
-      setContentConflict(null);
-    }
-  }, [data.id, data.content, data.contentRevision, editBase.entityId, editBase.revision, editBase.content, pageDraft.draft.content]);
+    setEditBase((prev) =>
+      syncSkillEditBaseOnServerData(prev, {
+        entityId: data.id,
+        dataRevision: data.contentRevision ?? "",
+        dataContent: data.content,
+        draftContent: pageDraft.draft.content,
+        hasConflict: Boolean(contentConflict),
+      }),
+    );
+  }, [contentConflict, data.content, data.contentRevision, data.id, pageDraft.draft.content]);
 
   const basicDirty = !readOnly && !sameSkillBasic(pageDraft.draft, pageDraft.baseline);
   const tagsDirty = !deepEqualSlice(pageDraft.draft.userTags, pageDraft.baseline.userTags);
   const dirty = pageDraft.dirty;
-  const hasBackgroundDiskUpdate =
-    !readOnly &&
-    !contentConflict &&
-    editBase.entityId === data.id &&
-    Boolean(data.contentRevision) &&
-    Boolean(editBase.revision) &&
-    data.contentRevision !== editBase.revision &&
-    pageDraft.draft.content !== data.content;
   const conflictDiff = useMemo(
     () => (contentConflict ? computeSkillContentDiff(contentConflict.content, pageDraft.draft.content) : null),
     [contentConflict, pageDraft.draft.content],
@@ -516,11 +509,14 @@ function SkillDetailView(props: ResourceDetailProps & { data: SkillDetail; usage
         ...(expectedContentRevision ? { expectedContentRevision } : {}),
         userTags: [...snap.userTags],
       });
-      setEditBase({
-        entityId,
-        revision: rec.contentRevision ?? expectedContentRevision ?? data.contentRevision ?? "",
-        content: snap.content,
-      });
+      setEditBase((prev) =>
+        commitSkillSavedRevision(
+          prev,
+          rec.contentRevision ?? expectedContentRevision ?? data.contentRevision ?? "",
+          snap.content,
+          data.contentRevision ?? "",
+        ),
+      );
       setContentConflict(null);
       pageDraft.commit(snap, entityId, snap);
       await onSaved({
@@ -530,13 +526,12 @@ function SkillDetailView(props: ResourceDetailProps & { data: SkillDetail; usage
       });
     } catch (err) {
       const conflict = parseSkillContentConflict(err);
-      const msg = errorText(err);
       if (conflict) {
         setContentConflict(conflict);
         setSubTab("basic");
-        setSaveError(msg);
-        toast.push({ tone: "warn", text: msg });
+        setSaveError(null);
       } else {
+        const msg = errorText(err);
         setSaveError(msg);
         toast.push({ tone: "error", text: msg });
       }
@@ -547,28 +542,18 @@ function SkillDetailView(props: ResourceDetailProps & { data: SkillDetail; usage
 
   const handleAdoptDiskContent = () => {
     if (!contentConflict) return;
-    setEditBase({
-      entityId: data.id,
-      revision: contentConflict.contentRevision,
-      content: contentConflict.content,
-    });
-    pageDraft.patchDraft({ content: contentConflict.content });
+    const adopted = adoptSkillConflictDiskContent(editBase, contentConflict, data.contentRevision ?? "");
+    setEditBase(adopted);
+    pageDraft.commit(
+      { ...pageDraft.baseline, content: contentConflict.content },
+      data.id,
+      { ...pageDraft.baseline, content: pageDraft.draft.content },
+    );
     setContentConflict(null);
     setSaveError(null);
     toast.push({
       tone: "info",
       text: t("hand.skillConflict.adoptedDisk", "已采用磁盘最新版 SKILL.md，其余基础信息与标签修改均已保留。"),
-    });
-  };
-
-  const handleCopyDiskContent = async () => {
-    if (!contentConflict) return;
-    const ok = await copyTextToClipboard(contentConflict.content);
-    toast.push({
-      tone: ok ? "ok" : "warn",
-      text: ok
-        ? t("hand.skillConflict.copiedDisk", "已复制磁盘最新版 SKILL.md 到剪贴板。")
-        : t("hand.skillConflict.copyDiskFail", "未能写入剪贴板，请直接从上方差异区复制。"),
     });
   };
 
@@ -754,31 +739,6 @@ function SkillDetailView(props: ResourceDetailProps & { data: SkillDetail; usage
                     />
                   </div>
                 </div>
-                {hasBackgroundDiskUpdate && (
-                  <Notice
-                    tone="warn"
-                    title={t("hand.skillConflict.bgTitle", "磁盘上的 SKILL.md 已更新")}
-                    text={t(
-                      "hand.skillConflict.bgText",
-                      "检测到该 Skill 正文在后台发生了变更（例如市场升级），你的未保存草稿已保留。保存前请先核对差异。",
-                    )}
-                    actions={
-                      <Button
-                        size="small"
-                        data-action="skill-open-conflict-diff"
-                        onClick={() =>
-                          setContentConflict({
-                            id: data.id,
-                            content: data.content,
-                            contentRevision: data.contentRevision,
-                          })
-                        }
-                      >
-                        {t("hand.skillConflict.openDiffBtn", "查看差异并合并")}
-                      </Button>
-                    }
-                  />
-                )}
                 {contentConflict && conflictDiff && (
                   <div className="hand-skill-conflict-card" data-skill-content-conflict="true">
                     <div className="hand-skill-conflict-head">
@@ -830,15 +790,6 @@ function SkillDetailView(props: ResourceDetailProps & { data: SkillDetail; usage
                       ))}
                     </div>
                     <div className="hand-skill-conflict-actions">
-                      <Button
-                        size="small"
-                        variant="quiet"
-                        data-action="skill-conflict-copy-disk"
-                        disabled={saving}
-                        onClick={() => void handleCopyDiskContent()}
-                      >
-                        {t("hand.skillConflict.copyDiskBtn", "复制磁盘最新版")}
-                      </Button>
                       <Button
                         size="small"
                         data-action="skill-conflict-adopt-disk"
@@ -952,7 +903,11 @@ function SkillDetailView(props: ResourceDetailProps & { data: SkillDetail; usage
         onReset={() => {
           setSaveError(null);
           setContentConflict(null);
-          setEditBase({ entityId: data.id, revision: data.contentRevision ?? "", content: data.content });
+          setEditBase((prev) =>
+            prev.supersededRevisions?.includes(data.contentRevision ?? "")
+              ? prev
+              : createSkillEditBase(data.id, data.contentRevision ?? "", data.content),
+          );
           pageDraft.reset();
         }}
       />
@@ -2250,7 +2205,7 @@ function ComboDetailView(props: ResourceDetailProps & { data: CombinationRecord;
 
 export function ResourceDetail(props: ResourceDetailProps) {
   if (props.detail.kind === "skill") {
-    return <SkillDetailView {...props} data={props.detail.data} usage={props.detail.usage} />;
+    return <SkillDetailView key={props.detail.data.id} {...props} data={props.detail.data} usage={props.detail.usage} />;
   }
   if (props.detail.kind === "mcp") {
     return <McpDetailView {...props} data={props.detail.data} usage={props.detail.usage} />;
