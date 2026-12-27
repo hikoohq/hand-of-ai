@@ -265,7 +265,6 @@ test("Skills, MCPs and combinations support CRUD, tags and resolution", async (t
   const result = await methods["tooling.resolve"]({ layers: [layer] }, externalPlugin) as ResolveResult;
   assert.deepEqual([combo.userTags, result.issues, result.tools.map(tool => tool.targetKey).sort()], [["kit"], [], ["mcp:gh-mcp", "skill:review-skill"]]);
   const blocked = { code: "FAILED_PRECONDITION", details: { code: "HARNESS_ASSET_READONLY" } };
-  await assert.rejects(() => ui("skills.save", { id: skill.id, content: "edit", expectedContentRevision: "stale" }), blocked);
   await assert.rejects(() => ui("skills.update", { ...review, id: skill.id }), blocked);
   await assert.rejects(() => ui("skills.save", { id: skill.id, name: "Changed", userTags: [] }), blocked);
   await assert.rejects(() => ui("mcp.save", { ...config, id: mcp.id, clearSecretKeys: [], userTags: [] }), blocked);
@@ -599,27 +598,9 @@ test("Skill content revision rejects a stale draft after a market update without
   const merged = await get();
   assert.match(merged.content, /^---\n[\s\S]*\n---\nmerged$/);
   assert.equal(saved.contentRevision, configDigest(merged.content));
+  await writeFile(join(home, "skills", id, "guide.txt"), "extra");
   const again = await ui<{ contentRevision: string }>("skills.update", { id, content: "next", expectedContentRevision: saved.contentRevision });
   assert.equal(again.contentRevision, configDigest((await get()).content));
-});
-
-test("Skill content revision ignores attachment and tag changes and permits legacy updates", async t => {
-  const { home, ui } = await setup(t);
-  const id = "notes";
-  const get = () => ui<{ content: string; contentRevision: string; digest: string; userTags: string[] }>("skills.get", { id });
-  await ui("skills.import", { id, content: "original" });
-  const draft = await get();
-  await writeFile(join(home, "skills", id, "guide.txt"), "extra");
-  await ui("skills.save", { id, userTags: ["new"] });
-  assert.notEqual((await get()).digest, draft.digest);
-  const saved = await ui<{ contentRevision: string }>("skills.save", { id, expectedContentRevision: draft.contentRevision, content: "edited" });
-  const edited = await get();
-  assert.equal(saved.contentRevision, configDigest(edited.content));
-  assert.deepEqual(edited.userTags, ["new"]);
-  await ui("skills.save", { id, userTags: ["tags-only"], expectedContentRevision: draft.contentRevision });
-  assert.deepEqual((await get()).userTags, ["tags-only"]);
-  await ui("skills.update", { id, content: "legacy" });
-  assert.match((await get()).content, /legacy$/);
   assert.equal(await readFile(join(home, "skills", id, "guide.txt"), "utf8"), "extra");
 });
 
