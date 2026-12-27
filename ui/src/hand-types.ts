@@ -130,7 +130,7 @@ export function mcpUrlErrorMessage(raw: string): string | undefined {
   return undefined;
 }
 
-export function credentialKeys(raw: string): string[] {
+export function credentialKeys(raw: string, options?: { caseInsensitive?: boolean }): string[] {
   const keys = raw
     .split(/\r?\n/)
     .map((s) => s.trim())
@@ -138,7 +138,24 @@ export function credentialKeys(raw: string): string[] {
   if (keys.some((k) => /[=/\s]/.test(k))) {
     throw new Error(t("hand.err.badSecretKey", "每行只填一个密钥键名（如 GITHUB_TOKEN），密钥值请在下方或详情页就地录入。"));
   }
-  return [...new Set(keys)];
+  const unique = [...new Set(keys)];
+  if (options?.caseInsensitive) {
+    const seenLower = new Map<string, string>();
+    for (const key of unique) {
+      const lower = key.toLowerCase();
+      const prev = seenLower.get(lower);
+      if (prev !== undefined) {
+        throw new Error(
+          t("hand.err.dupHeaderKey", "请求头名称不区分大小写，不能重复填写「{first}」与「{second}」。", {
+            first: prev,
+            second: key,
+          }),
+        );
+      }
+      seenLower.set(lower, key);
+    }
+  }
+  return unique;
 }
 
 export function fieldOf(item: CatalogItem, id: string): string {

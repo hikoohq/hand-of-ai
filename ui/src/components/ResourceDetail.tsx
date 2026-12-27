@@ -903,24 +903,32 @@ function McpDetailView(props: ResourceDetailProps & { data: McpDetail; usage: Co
 
   const handleSetSecretDraft = (key: string, value: string | null) => {
     pageDraft.setDraft((prev) => {
-      const nextDrafts = { ...prev.secretDrafts };
-      if (value === null || !value) {
-        delete nextDrafts[key];
-      } else {
+      const caseInsensitive = prev.transport !== "stdio";
+      const matchKey = (k: string) => (caseInsensitive ? k.toLowerCase() === key.toLowerCase() : k === key);
+      const nextDrafts: Record<string, string> = {};
+      for (const [k, v] of Object.entries(prev.secretDrafts)) {
+        if (!matchKey(k)) nextDrafts[k] = v;
+      }
+      if (value !== null && value) {
         nextDrafts[key] = value;
       }
-      const nextClears = prev.clearSecretKeys.filter((k) => k !== key);
+      const nextClears = prev.clearSecretKeys.filter((k) => !matchKey(k));
       return { ...prev, secretDrafts: nextDrafts, clearSecretKeys: nextClears };
     });
   };
 
   const handleToggleClearSecret = (key: string, clear: boolean) => {
     pageDraft.setDraft((prev) => {
-      const nextDrafts = { ...prev.secretDrafts };
-      if (clear) delete nextDrafts[key];
+      const caseInsensitive = prev.transport !== "stdio";
+      const matchKey = (k: string) => (caseInsensitive ? k.toLowerCase() === key.toLowerCase() : k === key);
+      const nextDrafts: Record<string, string> = {};
+      for (const [k, v] of Object.entries(prev.secretDrafts)) {
+        if (!clear || !matchKey(k)) nextDrafts[k] = v;
+      }
+      const remainingClears = prev.clearSecretKeys.filter((k) => !matchKey(k));
       const nextClears = clear
-        ? [...new Set([...prev.clearSecretKeys, key])].sort()
-        : prev.clearSecretKeys.filter((k) => k !== key);
+        ? [...new Set([...remainingClears, key])].sort()
+        : remainingClears;
       return { ...prev, secretDrafts: nextDrafts, clearSecretKeys: nextClears };
     });
   };
@@ -1001,7 +1009,9 @@ function McpDetailView(props: ResourceDetailProps & { data: McpDetail; usage: Co
 
     let declaredKeys: string[];
     try {
-      declaredKeys = credentialKeys(snap.transport === "stdio" ? snap.envText : snap.headersText);
+      declaredKeys = credentialKeys(snap.transport === "stdio" ? snap.envText : snap.headersText, {
+        caseInsensitive: snap.transport !== "stdio",
+      });
     } catch (err) {
       const msg = errorText(err);
       setSaveError(msg);
@@ -1047,6 +1057,18 @@ function McpDetailView(props: ResourceDetailProps & { data: McpDetail; usage: Co
   const mcpEditUrlError = !readOnly && pageDraft.draft.transport !== "stdio"
     ? mcpUrlErrorMessage(pageDraft.draft.url)
     : undefined;
+  const mcpEditCredKeyError = useMemo(() => {
+    void locale;
+    if (readOnly) return undefined;
+    const raw = pageDraft.draft.transport === "stdio" ? pageDraft.draft.envText : pageDraft.draft.headersText;
+    if (!raw.trim()) return undefined;
+    try {
+      credentialKeys(raw, { caseInsensitive: pageDraft.draft.transport !== "stdio" });
+      return undefined;
+    } catch (err) {
+      return errorText(err);
+    }
+  }, [locale, pageDraft.draft.envText, pageDraft.draft.headersText, pageDraft.draft.transport, readOnly]);
 
   const mcpValidationIssues = useMemo<PageSaveValidationIssue[]>(() => {
     void locale;
@@ -1085,9 +1107,7 @@ function McpDetailView(props: ResourceDetailProps & { data: McpDetail; usage: Co
         message: mcpEditUrlError,
       });
     }
-    try {
-      credentialKeys(pageDraft.draft.transport === "stdio" ? pageDraft.draft.envText : pageDraft.draft.headersText);
-    } catch (err) {
+    if (mcpEditCredKeyError) {
       list.push({
         fieldId: pageDraft.draft.transport === "stdio" ? `${idPrefix}-env` : `${idPrefix}-headers`,
         tabId: "conn",
@@ -1095,17 +1115,16 @@ function McpDetailView(props: ResourceDetailProps & { data: McpDetail; usage: Co
           pageDraft.draft.transport === "stdio"
             ? t("hand.form.envKeys", "Vault 环境变量键名（每行一个）")
             : t("hand.form.headerKeys", "需要 Vault 注入的请求头键名（每行一个）"),
-        message: errorText(err),
+        message: mcpEditCredKeyError,
       });
     }
     return list;
   }, [
     idPrefix,
     locale,
+    mcpEditCredKeyError,
     mcpEditUrlError,
     pageDraft.draft.command,
-    pageDraft.draft.envText,
-    pageDraft.draft.headersText,
     pageDraft.draft.name,
     pageDraft.draft.targetId,
     pageDraft.draft.transport,
@@ -1321,6 +1340,7 @@ function McpDetailView(props: ResourceDetailProps & { data: McpDetail; usage: Co
               <AdvancedSection
                 id={`hand-mcp-detail-adv-${data.id}`}
                 title={t("hand.adv.mcpDetailMore", "标识、工作目录与凭据键名声明")}
+                hasError={Boolean(mcpEditCredKeyError)}
                 dirty={
                   pageDraft.draft.targetId !== pageDraft.baseline.targetId ||
                   pageDraft.draft.cwd !== pageDraft.baseline.cwd ||
@@ -1384,24 +1404,38 @@ function McpDetailView(props: ResourceDetailProps & { data: McpDetail; usage: Co
                         value={pageDraft.draft.cwd}
                         onChange={(next) => pageDraft.patchDraft({ cwd: next })}
                       />
-                      <Field label={t("hand.form.envKeysLabel", "环境变量凭据键名（每行一个，值在「凭据与检测」存入 Vault）")} htmlFor={`${idPrefix}-env`}>
+                      <Field
+                        label={t("hand.form.envKeysLabel", "环境变量凭据键名（每行一个，值在「凭据与检测」存入 Vault）")}
+                        htmlFor={`${idPrefix}-env`}
+                        fieldId={`${idPrefix}-env`}
+                        error={mcpEditCredKeyError}
+                        reserveMessageSlot
+                      >
                         <textarea
                           id={`${idPrefix}-env`}
                           className="sp-textarea sp-input--mono"
                           rows={3}
                           value={pageDraft.draft.envText}
+                          aria-invalid={Boolean(mcpEditCredKeyError) || undefined}
                           placeholder="GITHUB_TOKEN"
                           onChange={(e) => pageDraft.patchDraft({ envText: e.target.value })}
                         />
                       </Field>
                     </>
                   ) : (
-                    <Field label={t("hand.form.headerKeysLabel", "请求头凭据键名（每行一个，值在「凭据与检测」存入 Vault）")} htmlFor={`${idPrefix}-headers`}>
+                    <Field
+                      label={t("hand.form.headerKeysLabel", "请求头凭据键名（每行一个，值在「凭据与检测」存入 Vault）")}
+                      htmlFor={`${idPrefix}-headers`}
+                      fieldId={`${idPrefix}-headers`}
+                      error={mcpEditCredKeyError}
+                      reserveMessageSlot
+                    >
                       <textarea
                         id={`${idPrefix}-headers`}
                         className="sp-textarea sp-input--mono"
                         rows={3}
                         value={pageDraft.draft.headersText}
+                        aria-invalid={Boolean(mcpEditCredKeyError) || undefined}
                         placeholder="Authorization"
                         onChange={(e) => pageDraft.patchDraft({ headersText: e.target.value })}
                       />

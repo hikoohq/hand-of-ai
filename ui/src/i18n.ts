@@ -480,6 +480,10 @@ const HAND_MESSAGES: MessageBundle = {
   "hand.err.skillSymlinkEscape": { "zh-CN": "Skill 导入失败，目录中存在指向外部的快捷方式/软链接。请移除该软链接，或把真实文件放进目录后重试。", en: "Skill import failed because a file links outside the Skill directory. Remove the link and retry." },
   "hand.err.skillSymlinkEscapeNamed": { "zh-CN": "Skill 导入失败，文件「{name}」链接到了 Skill 目录之外。请移除该快捷方式/软链接，或把真实文件放进目录后重试。", en: "Skill import failed because \"{name}\" links outside the Skill directory. Remove the link and retry." },
   "hand.err.badSecretKey": { "zh-CN": "每行只填一个密钥键名（如 GITHUB_TOKEN），密钥值请在下方或详情页就地录入。", en: "Enter one key name per line (e.g. GITHUB_TOKEN). Enter secret values in the fields below." },
+  "hand.err.dupHeaderKey": {
+    "zh-CN": "请求头名称不区分大小写，不能重复填写「{first}」与「{second}」。",
+    en: "HTTP header names are case-insensitive; remove duplicate entries (\"{first}\" and \"{second}\").",
+  },
   "hand.err.danglingCombinations": { "zh-CN": "资源 ID 命中已有工具组合的缺失引用，请确认是否接管或更换资源 ID。", en: "This resource ID matches a dangling reference in existing combinations. Confirm attachment or choose another ID." },
   "hand.confirm.danglingTitle": { "zh-CN": "命中已有组合缺失引用", en: "Matches Dangling Combination Reference" },
   "hand.confirm.danglingText": { "zh-CN": "资源 ID「{id}」命中工具组合「{combos}」中的缺失项，继续保存将自动接管该引用。", en: "Resource ID \"{id}\" matches a missing slot in combination(s) \"{combos}\". Saving will automatically attach it." },
