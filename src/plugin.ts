@@ -214,13 +214,13 @@ export function createHandOfAiPlugin(): PluginModule {
         "ui.skills.save": rpcMethod({
           access: "ownUi",
           serialize: true,
-          input: skillSaveSchema.extend({ create: z.boolean().optional() }).strict(),
-          handler: ({ id, userTags, create = id === undefined, ...fields }) => {
+          input: skillSaveSchema.extend({ create: z.boolean().optional(), expectedContentRevision: nonEmptyStringSchema.optional() }).strict(),
+          handler: ({ id, userTags, create = id === undefined, expectedContentRevision, ...fields }) => {
             if (!create && id === undefined) throw invalidArgument("Skill ID is required when updating.");
             if (!create && id !== undefined && userTags !== undefined && Object.values(fields).every(value => value === undefined)) {
               return lib.updateCatalog(() => lib.saveUserTags({ collection: COLLECTIONS.SKILLS, id, tags: userTags }));
             }
-            return lib.updateCatalog(() => lib.saveSkill({ ...fields, id, userTags }, !create));
+            return lib.updateCatalog(() => lib.saveSkill({ ...fields, id, userTags, expectedContentRevision }, !create));
           },
         }),
         "ui.skills.import": rpcMethod({
@@ -232,7 +232,7 @@ export function createHandOfAiPlugin(): PluginModule {
         "ui.skills.update": rpcMethod({
           access: "ownUi",
           serialize: true,
-          input: skillSaveSchema.extend({ id: hikooIdSchema }),
+          input: skillSaveSchema.extend({ id: hikooIdSchema, expectedContentRevision: nonEmptyStringSchema.optional() }),
           handler: (p) => lib.updateCatalog(() => lib.saveSkill(p, true)),
         }),
         "ui.skills.delete": rpcMethod({

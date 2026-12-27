@@ -211,6 +211,7 @@ export interface SkillDetail {
   harnessSource?: HarnessAssetSource;
   entryFile: string;
   content: string;
+  contentRevision: string;
   warnings?: string[];
 }
 
