@@ -576,6 +576,35 @@ test("Market Skill updates preserve nested private sidecars", async t => {
   assert.equal(await readFile(join(home, "skills", id, sidecar), "utf8"), local);
 });
 
+test("Market restores only the exact combination IDs reviewed for a missing tool", async t => {
+  const { home, methods } = await setup(t), id = "notes";
+  const market = { callerKind: "plugin", callerId: "hikoo.market", callerPrivileges: ["market"] } as const;
+  const kit = (key: string) => writeResource(home, "combination", key, { name: key, items: [{ kind: "mcp", id }] });
+  await kit("first");
+  const preview = await methods["market.mcps.export"]({ id }, market) as Params;
+  assert.deepEqual(preview.danglingCombinations, [{ id: "first", name: "first" }]);
+  await kit("second");
+  const apply = (confirmedCombinationIds: string[]) => methods["market.mcps.apply"]({ id, expectedRevision: null,
+    document: { specVersion: "1", name: id, type: "stdio", command: "node" }, confirmedCombinationIds }, market);
+  await assert.rejects(async () => apply(["first"]), { code: "CONFLICT" });
+  await apply(["second", "first"]);
+});
+
+test("renaming a receipt-backed MCP preserves public labels separately from personal tags", async t => {
+  const { home, methods, ui, tagWrites } = await setup(t), id = "playwright";
+  const market = { callerKind: "plugin", callerId: "hikoo.market", callerPrivileges: ["market"] } as const;
+  const labels = { categories: ["研发"], tags: ["Playwright", "MCP"] };
+  await methods["market.mcps.apply"]({ id, expectedRevision: null, document: {
+    specVersion: "1", name: id, command: "npx", type: "stdio", ...labels } }, market);
+  await mkdir(join(home, "market"), { recursive: true });
+  await writeFile(join(home, "market/installations.json"), JSON.stringify({ schemaVersion: 2, packages: {},
+    mcpInstances: { [id]: { localId: id, marketId: "mcps/playwright" } } }));
+  await ui("mcp.save", { id, transport: "stdio", command: "npx", name: "Renamed", userTags: ["local"] });
+  const { document } = await methods["market.mcps.export"]({ id }, market) as { document: Params };
+  assert.deepEqual([document.name, document.tags, document.categories, tagWrites.at(-1)?.params.tags],
+    ["Renamed", labels.tags, labels.categories, ["local"]]);
+});
+
 test("Market installs reject dangling references and unreadable combination files", async t => {
   const { home, methods } = await setup(t);
   const id = "review", kit = "review-kit";
