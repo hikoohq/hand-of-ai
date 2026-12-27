@@ -592,8 +592,19 @@ export class OpenLibrary {
             ...Object.fromEntries(Object.entries(old).filter(([, v]) => typeof v === "string")),
             ...keys(input, id),
           };
-    const headers = previous && previous.type !== "stdio" ? previous.headers : {};
-    const original = new Map(Object.keys(headers).map(key => [key.toLowerCase(), key]));
+    const headers = previous && previous.type !== "stdio" && transport !== "stdio" ? { ...previous.headers } : {};
+    const original = new Map<string, string>();
+    for (const key of secretKeys(headers)) {
+      const lower = key.toLowerCase();
+      if (original.has(lower)) throw invalidArgument("存在多个同名请求头密钥，无法确定要保留的绑定。", { key });
+      original.set(lower, key);
+    }
+    for (const [key, value] of Object.entries(headers)) {
+      if (typeof value !== "string") continue;
+      const lower = key.toLowerCase(), bound = original.get(lower);
+      if (bound && typeof headers[bound] !== "string") delete headers[key];
+      else original.set(lower, key);
+    }
     const resolveKey = (key: string) => transport === "stdio" ? key : original.get(key.toLowerCase()) ?? key;
     let names = p.headers;
     if (transport !== "stdio" && Array.isArray(names)) {
