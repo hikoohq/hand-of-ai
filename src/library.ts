@@ -292,14 +292,19 @@ export class OpenLibrary {
     });
   }
 
-  private async confirmDanglingCombinations(kind: "skill" | "mcp", id: string, confirmed: readonly string[] = []) {
+  private async danglingCombinations(kind: "skill" | "mcp", id: string) {
     const { resources, errors } = await readCatalog(this.home, ["combination"]);
     if (errors.length) throw failedPrecondition("Unable to verify tool combination references.", {
       files: errors.map(({ file }) => file),
     });
-    const combinations = resources.flatMap(resource => resource.kind === "combination" &&
+    return resources.flatMap(resource => resource.kind === "combination" &&
       resource.items.some(item => item.kind === kind && item.id === id) ? [{ id: resource.id, name: resource.name }] : []);
-    if (combinations.some(combination => !confirmed.includes(combination.id))) {
+  }
+
+  private async confirmDanglingCombinations(kind: "skill" | "mcp", id: string, confirmed: readonly string[] = [], exact = false) {
+    const combinations = await this.danglingCombinations(kind, id);
+    const approved = new Set(confirmed);
+    if ((exact && approved.size !== combinations.length) || combinations.some(row => !approved.has(row.id))) {
       throw conflict("此资源 ID 会恢复工具组合中的缺失引用。", { code: "TOOL_DANGLING_COMBINATIONS", id, combinations });
     }
   }
@@ -671,11 +676,13 @@ export class OpenLibrary {
             cwd: undefined,
             env: undefined,
           };
+    const fromMarket = prior && marketFields(prior, await readMarketAdoptedIds(this.home)).fromMarket;
     const patch = {
       ...config,
       [MARKET_MARKER]: prior?.document[MARKET_MARKER],
       ...privateTagFields,
-      categories: prior?.document[MARKET_MARKER] ? prior.document.categories : undefined,
+      tags: fromMarket ? prior.document.tags : undefined,
+      categories: fromMarket ? prior.document.categories : undefined,
       name,
       ...(p.description !== undefined ? { description: optionalDescription(p.description) } : {}),
       targetId,
@@ -816,10 +823,12 @@ export class OpenLibrary {
   async marketExportSkill(id: string) {
     const { current, readOnlyNative } = await this.readToolState("skill", id);
     const state = current ? await this.marketSkillDocument(current) : { document: null, revision: null };
-    return { exists: Boolean(current), ...state, excludedFields: skillMarketExclusions, readOnlyNative };
+    return { exists: Boolean(current), ...state, excludedFields: skillMarketExclusions, readOnlyNative,
+      ...(!current && { danglingCombinations: await this.danglingCombinations("skill", id) }) };
   }
 
-  async marketApplySkill({ id, document, expectedRevision, metadata }: {
+  async marketApplySkill({ id, document, expectedRevision, metadata, confirmedCombinationIds }: {
+    confirmedCombinationIds?: string[];
     id: string; document: { files: MarketSkillFiles }; expectedRevision: string | null;
     metadata?: { name?: string; description?: string; targetId?: string };
   }) {
@@ -827,7 +836,7 @@ export class OpenLibrary {
     if (readOnlyNative) throw failedPrecondition("Harness 原生 Skill 为只读。", { code: "HARNESS_ASSET_READONLY" });
     const revision = current ? (await this.marketSkillDocument(current)).revision : null;
     if (revision !== expectedRevision) throw conflict("Skill 已更改，请重新预览市场更新。");
-    if (!current) await this.confirmDanglingCombinations("skill", id);
+    if (!current) await this.confirmDanglingCombinations("skill", id, confirmedCombinationIds, true);
     const saved = await putMarketSkill(this.home, id, document.files, {
       ...metadata, targetId: current?.targetId ?? metadata?.targetId ?? id,
     }, current);
@@ -841,16 +850,18 @@ export class OpenLibrary {
       secretKeys: current ? secretKeys(mcpBindings(current.config)) : [], readOnlyNative,
     };
     return { exists: Boolean(current), document: current ? portableMcp(current.document) : null,
+      ...(!current && { danglingCombinations: await this.danglingCombinations("mcp", id) }),
       revision: current ? configDigest(current.document) : null, excludedFields: mcpMarketExclusions, localMeta };
   }
 
-  async marketApplyMcp({ id, document, expectedRevision, workspace }: {
+  async marketApplyMcp({ id, document, expectedRevision, workspace, confirmedCombinationIds }: {
+    confirmedCombinationIds?: string[];
     id: string; document: Document; expectedRevision: string | null; workspace?: string;
   }) {
     const { current, readOnlyNative } = await this.readToolState("mcp", id);
     if (readOnlyNative) throw failedPrecondition("Harness 原生 MCP 为只读。", { code: "HARNESS_ASSET_READONLY" });
     if ((current ? configDigest(current.document) : null) !== expectedRevision) throw conflict("MCP 已更改，请重新预览市场更新。");
-    if (!current) await this.confirmDanglingCombinations("mcp", id);
+    if (!current) await this.confirmDanglingCombinations("mcp", id, confirmedCombinationIds, true);
     const next = { ...await bindMarketMcp(document, id, workspace), id, targetId: current?.targetId ?? id,
       [MARKET_MARKER]: current?.document[MARKET_MARKER] };
     const saved = parseJson("mcp", id, next) as Mcp;

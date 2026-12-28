@@ -49,7 +49,8 @@ const marketExportAccess = { kind: "plugin", allowPrivileges: ["market", "evalua
 const marketWriteAccess = { kind: "plugin", allowPrivileges: ["market"] } as const;
 const marketId = z.strictObject({ id: hikooIdSchema });
 const marketIds = z.strictObject({ ids: z.array(hikooIdSchema).max(500) });
-const marketRevision = marketId.extend({ expectedRevision: z.string().regex(/^[0-9a-f]{64}$/).nullable() });
+const confirmedCombinationIds = z.array(hikooIdSchema).optional();
+const marketRevision = marketId.extend({ expectedRevision: z.string().regex(/^[0-9a-f]{64}$/).nullable(), confirmedCombinationIds });
 const marketSkillApply = marketRevision.extend({
   document: z.strictObject({ files: z.record(z.string(), z.strictObject({
     contentBase64: z.string(), mode: z.enum(["100644", "100755"]),
@@ -74,7 +75,6 @@ const resolveSchema = z.object({
 const userTags = z.array(nonEmptyStringSchema).max(32);
 const userTagsSchema = userTags.optional();
 const tagsOnlySaveSchema = z.strictObject({ id: hikooIdSchema, userTags });
-const confirmedCombinationIds = z.array(hikooIdSchema).optional();
 
 const skillSaveSchema = z.object({
   id: hikooIdSchema.optional(),

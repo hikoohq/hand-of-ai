@@ -2,17 +2,14 @@ import { randomUUID } from "node:crypto";
 import { chmod, copyFile, cp, lstat, mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { dirname, join, relative, sep } from "node:path";
 import { failedPrecondition, invalidArgument } from "@hikoo-core/ai-law-contracts";
-import { marketPathParts, putSkill, readResource, removeResource, SKILL_FRONTMATTER_MAX_ALIASES, splitFrontmatter, type Document, type Skill } from "@hikoo-core/ai-scroll-spec";
+import { isPublicMarketSkillPath, marketPathParts, putSkill, readResource, removeResource, SKILL_FRONTMATTER_MAX_ALIASES, splitFrontmatter, type Document, type Skill } from "@hikoo-core/ai-scroll-spec";
 import { isPathWithin } from "@hikoo-core/ai-tide-core";
 
 const excluded = new Set([".git", ".DS_Store", "node_modules", "__pycache__"]);
 const skipped = (name: string) => excluded.has(name) || (name.startsWith(".") && name.endsWith(".tmp"));
 const localEditPrivate = (name: string) => skipped(name) || name.toLowerCase().startsWith(".env");
-export const skillMarketExclusions = [".hikoo-*", ".DS_Store", ".git", ".env*"] as const;
-const marketPrivate = (name: string) => {
-  const lower = name.toLowerCase();
-  return lower === ".git" || lower === ".ds_store" || lower.startsWith(".hikoo-") || lower.startsWith(".env");
-};
+export const skillMarketExclusions = [".hikoo-*", ".DS_Store", ".git", ".env*（*.example 除外）", "node_modules", "__pycache__", ".*.tmp"] as const;
+const marketPrivate = (name: string) => !isPublicMarketSkillPath(name);
 
 async function checkedSkillPath(root: string, name: string): Promise<string> {
   const path = await realpath(join(root, name));
