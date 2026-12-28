@@ -41,6 +41,10 @@ test("Hand explains save conflicts and invalid working directories in the select
   t.after(() => i18n.set(initialLocale));
   const occupied = { code: "CONFLICT", details: { code: "MCP_ID_EXISTS", id: "git-mcp" } };
   const changed = { code: "CONFLICT", details: { code: "COMBINATION_CONFLICT" } };
+  const toolConflict = {
+    code: "INVALID_ARGUMENT",
+    details: { code: "TOOL_CONFLICT", target: "skill:demo-skill", sources: ["skill:demo-a", "skill:demo-b"] },
+  };
   const directory = { code: "INVALID_ARGUMENT", details: { code: "INVALID_MCP_CWD" } };
   const key = { code: "INVALID_ARGUMENT", details: { code: "UNRECOGNIZED_MCP_CREDENTIAL_KEY" } };
   const link = { code: "INVALID_ARGUMENT", details: { code: "SKILL_SYMLINK_ESCAPE", name: "notes.md" } };
@@ -49,6 +53,7 @@ test("Hand explains save conflicts and invalid working directories in the select
   i18n.set("zh-CN");
   assert.match(errorText(occupied), /git-mcp.*被占用/);
   assert.match(errorText(changed), /刷新/);
+  assert.match(errorText(toolConflict), /demo-a.*demo-b.*demo-skill/);
   assert.match(errorText(directory), /绝对路径/);
   assert.match(errorText(key), /密钥名称/);
   assert.match(errorText(link), /notes\.md.*目录之外/);
@@ -57,6 +62,8 @@ test("Hand explains save conflicts and invalid working directories in the select
   i18n.set("en");
   assert.match(errorText(occupied), /git-mcp.*already in use/i);
   assert.match(errorText(changed), /refresh/i);
+  assert.match(errorText(toolConflict), /demo-a.*demo-b.*demo-skill/i);
+  assert.doesNotMatch(errorText(toolConflict), /[\u4e00-\u9fff]/);
   assert.match(errorText(directory), /absolute path/i);
   assert.match(errorText(key), /credential key/i);
   assert.match(errorText(link), /notes\.md.*outside the Skill directory/i);
