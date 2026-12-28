@@ -446,6 +446,21 @@ test("MCP credentials stay in Vault and obsolete keys are deleted", async (t) =>
   assert.deepEqual(resolveResourceUserTags(tagStore, "mcp", failedId), []);
 });
 
+test("W16-M11 Skill and MCP save return the reset target and persist it", async t => {
+  const { ui } = await setup(t);
+  for (const [kind, fields] of [["skills", { content: "# Review" }],
+    ["mcp", { name: "Review", transport: "stdio", command: "review" }]] as const) {
+    const id = "review";
+    const save = (targetId?: string) => ui<{ targetId: string }>(kind + ".save", { id, ...fields, targetId });
+    await ui(kind + ".save", { create: true, id, ...fields, targetId: "custom" });
+    const read = async () => (await ui<{ targetId: string }>(kind + ".get", { id })).targetId;
+    await save();
+    assert.equal(await read(), "custom");
+    assert.equal((await save(id)).targetId, id);
+    assert.equal(await read(), id);
+  }
+});
+
 test("the combined Skill save stages content and tags together", async t => {
   let rejectTags = false;
   const tagError = unavailable("Tag store unavailable.");

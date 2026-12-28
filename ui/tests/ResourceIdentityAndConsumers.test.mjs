@@ -156,3 +156,34 @@ test("hand-of-ai title uses Tools branding and clears legacy 原 Harness copy", 
   const i18nSrc = await readFile(join(UI_DIR, "src/i18n.ts"), "utf8");
   assert.doesNotMatch(i18nSrc, /原\s*Harness/);
 });
+
+test("W16-M11: clearing custom targetId submits entity id and reconciles saved targetId for Skill and MCP", async (t) => {
+  const { mod, cleanup } = await bundleAndLoad(`export * from "../src/resource-identity-model.ts";`);
+  t.after(cleanup);
+
+  // Positive: clearing targetId on Skill & MCP explicitly sends targetId=entityId
+  const skillPayload = mod.buildSkillUpdatePayload({
+    entityId: "skill-orig",
+    snap: { name: "Skill A", targetId: "   ", content: "# Doc", userTags: [] },
+  });
+  assert.equal(skillPayload.targetId, "skill-orig");
+
+  const baseMcp = {
+    name: "MCP A", targetId: "custom-mcp", transport: "stdio", command: "npx", cwd: "",
+    argsText: "", envText: "", url: "", headersText: "", userTags: [], secretDrafts: {}, clearSecretKeys: [],
+  };
+  const clearedMcp = { ...baseMcp, targetId: "" };
+  const { payload: mcpPayload } = mod.buildMcpUpdatePayload({
+    entityId: "mcp-orig", snap: clearedMcp, base: baseMcp, declaredKeys: [],
+  });
+  assert.equal(mcpPayload.targetId, "mcp-orig");
+
+  // Boundary: post-save reconcile adopts server targetId when user did not type again, preserves custom edits
+  const reconciled = mod.reconcileMcpDraftAfterSave(clearedMcp, clearedMcp, baseMcp, false, false, "mcp-orig");
+  assert.equal(reconciled.targetId, "mcp-orig");
+  const customPayload = mod.buildSkillUpdatePayload({
+    entityId: "skill-orig",
+    snap: { name: "Skill A", targetId: "custom-v2", content: "# Doc", userTags: [] },
+  });
+  assert.equal(customPayload.targetId, "custom-v2");
+});

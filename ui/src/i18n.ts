@@ -191,6 +191,8 @@ const HAND_MESSAGES: MessageBundle = {
   "hand.detail.notInstalled": { "zh-CN": "未安装", en: "Not installed" },
   "hand.detail.propResourceId": { "zh-CN": "资源 ID", en: "Resource ID" },
   "hand.detail.propTargetId": { "zh-CN": "目标标识", en: "Target ID" },
+  "hand.detail.targetIdClearPh": { "zh-CN": "留空恢复为资源 ID（{id}）", en: "Leave blank to reset to resource ID ({id})" },
+  "hand.detail.targetIdWillReset": { "zh-CN": "保存后将恢复为默认资源 ID：{id}", en: "Will reset to default resource ID on save: {id}" },
   "hand.detail.propEntryFile": { "zh-CN": "入口文件", en: "Entry File" },
   "hand.detail.propDigest": { "zh-CN": "内容指纹", en: "Content Digest" },
   "hand.detail.propNativeSource": { "zh-CN": "原生来源", en: "Native Source" },

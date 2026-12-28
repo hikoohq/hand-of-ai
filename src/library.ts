@@ -716,7 +716,7 @@ export class OpenLibrary {
       } else await this.rollbackCreate("mcp", id);
       throw error;
     }
-    return { id };
+    return { id, targetId };
   }
   async listCombinations(p: Document) {
     const [catalog, userTags] = await Promise.all([readCatalog(this.home, ["combination"]), this.userTags.list()]);
