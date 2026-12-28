@@ -345,7 +345,10 @@ function SkillDetailView(props: ResourceDetailProps & { data: SkillDetail; usage
   const summary = skills.find((s) => s.id === data.id);
   const marketCategories = readItemMarketCategories(data.marketCategories?.length ? data : (summary ?? data));
   const fromMarket = Boolean(data.fromMarket ?? summary?.fromMarket);
-  const serverTags = useMemo(() => readItemUserTags(summary ?? data), [data, summary]);
+  const serverTags = useMemo(
+    () => (Array.isArray(data.userTags) ? readItemUserTags(data) : readItemUserTags(summary ?? data)),
+    [data, summary],
+  );
 
   const effectiveServerContent = resolveEffectiveSkillServerContent(editBase, data);
   const serverDraft = useMemo<SkillPageDraft>(
@@ -438,12 +441,14 @@ function SkillDetailView(props: ResourceDetailProps & { data: SkillDetail; usage
     if (!bridge || saving || (!dirty && !overrideExpectedRevision)) return;
     const snap = pageDraft.draft;
     setSaveError(null);
-    const tagErr = validateUserTagsDraft(snap.userTags);
-    if (tagErr) {
-      setSaveError(tagErr);
-      toast.push({ tone: "error", text: tagErr });
-      setSubTab("tagsSource");
-      return;
+    if (tagsDirty) {
+      const tagErr = validateUserTagsDraft(snap.userTags);
+      if (tagErr) {
+        setSaveError(tagErr);
+        toast.push({ tone: "error", text: tagErr });
+        setSubTab("tagsSource");
+        return;
+      }
     }
 
     const entityId = data.id;
@@ -502,7 +507,7 @@ function SkillDetailView(props: ResourceDetailProps & { data: SkillDetail; usage
     setSaving(true);
     try {
       const payload = {
-        ...buildSkillUpdatePayload({ entityId, snap }),
+        ...buildSkillUpdatePayload({ entityId, snap, includeUserTags: tagsDirty }),
         ...(expectedContentRevision ? { expectedContentRevision } : {}),
       };
       const rec = await bridge.invoke<{ id: string; targetId?: string; contentRevision?: string }>(

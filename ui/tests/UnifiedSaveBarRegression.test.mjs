@@ -666,6 +666,79 @@ test("Hand unified save bar regressions: MCP secrets/in-flight/args, Combo revis
     }
   }
 
+  // --- Test 3b: W12-M21 SkillDetailView prefers detail.userTags (including explicit []) and omits userTags on rename-only save ---
+  {
+    const container = doc.createElement("div");
+    doc.body.appendChild(container);
+    const root = createRoot(container);
+    try {
+    const skillSaves = [];
+    const bridge = {
+      invoke: async (method, params) => {
+        if (method === "ui.skills.save") { skillSaves.push(params); return { id: params.id }; }
+        return {};
+      },
+      onEvent: () => () => {},
+      getPreferences: async () => ({ theme: "day", locale: "zh-CN", requireSaveConfirm: false }),
+      onPreferencesChange: () => () => {},
+    };
+    const renderSkill = (detailTags) =>
+      React.createElement(
+        UiBridgeProvider,
+        { bridge, scrollbars: "native" },
+        React.createElement(
+          PaperToastProvider,
+          null,
+          React.createElement(ResourceDetail, {
+            detail: {
+              kind: "skill",
+              data: {
+                id: "skill-m21",
+                name: "Old Name",
+                targetId: "skill-m21",
+                entryFile: "SKILL.md",
+                digest: "abc",
+                content: "# Body",
+                userTags: detailTags,
+              },
+              usage: { complete: true, users: [] },
+            },
+            active: true,
+            skills: [{ id: "skill-m21", name: "Old Name", userTags: ["tag-stale-alpha"] }],
+            mcp: [],
+            combinations: [],
+            allTags: ["tag-fresh-beta"],
+            harnessRefreshTick: 0,
+            onSaved: async () => {},
+            onJump: () => {},
+            onRefreshCurrentMcp: async () => {},
+            onDeleteSkill: () => {},
+            onDeleteMcp: () => {},
+            onDeleteCombo: () => {},
+          }),
+        ),
+      );
+    await act(async () => { root.render(renderSkill(["tag-fresh-beta"])); });
+    const nameInput = container.findAll((el) => el.tagName === "INPUT" && el.value === "Old Name")[0];
+    await typeValue(nameInput, "Renamed Skill");
+    const saveBtn = findSaveBtn(container);
+    await clickBtn(saveBtn);
+    if (skillSaves.length === 0) await clickBtn(saveBtn);
+    assert.equal(skillSaves.length, 1);
+    assert.equal(skillSaves[0].name, "Renamed Skill");
+    assert.equal("userTags" in skillSaves[0], false, "W12-M21: rename-only save must omit userTags");
+
+    // Boundary: explicit empty detail.userTags must not resurrect stale catalog summary tags.
+    await act(async () => { root.render(renderSkill([])); });
+    const tagsTab = container.findAll((el) => el.tagName === "BUTTON" && el.textContent.includes("标签"))[0];
+    await clickBtn(tagsTab);
+    assert.equal(container.textContent.includes("tag-stale-alpha"), false, "W12-M21: empty detail.userTags must not fall back to stale summary");
+    } finally {
+      await act(async () => { root.unmount(); });
+      doc.body.removeChild(container);
+    }
+  }
+
   // --- Test 4: M7 (UX-1) ConfirmDialog cancel on [data-dialog-inert-root] without duplicate inert={modalOpen} ---
   {
     const container = doc.createElement("div");

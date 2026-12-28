@@ -1,8 +1,9 @@
+import { readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { invalidArgument, notFound, resolveIdentityNameTemplate } from "@hikoo-core/ai-law-contracts";
-import { readCatalog, readGroup, readWorkspaceFile, resolveWorkspaceArchived,
+import { checkId, readCatalog, readGroup, readWorkspaceFile, resolveWorkspaceArchived, validateGroup,
   type Identity, type Resource, type Selection } from "@hikoo-core/ai-scroll-spec";
-import { hikooIdSchema, readJsonValidated, z } from "@hikoo-core/ai-tide-core";
+import { hikooIdSchema, readJsonFile, readJsonValidated, z } from "@hikoo-core/ai-tide-core";
 import {
   COLLECTIONS,
   type ConsumerFindResult,
@@ -38,6 +39,32 @@ function toolRef({ kind, id, version }: Selection): ToolRef {
 
 function toolLayer(label: string, tools: readonly Selection[]): ResolveLayer {
   return { label, refs: tools.map(toolRef) };
+}
+
+async function readTemplateConsumers(home: string) {
+  const dir = join(home, "templates", "groups");
+  const consumers: Pick<LocalConsumer, "ref" | "kindLabel" | "name" | "layers">[] = [];
+  let files: string[];
+  try {
+    files = (await readdir(dir, { withFileTypes: true }))
+      .filter(entry => entry.isFile() && entry.name.endsWith(".json"))
+      .map(entry => entry.name).sort();
+  } catch (error) {
+    return { consumers, complete: (error as NodeJS.ErrnoException).code === "ENOENT" };
+  }
+
+  let complete = true;
+  for (const file of files) {
+    try {
+      const id = checkId(file.slice(0, -5));
+      const { name, sharedTools = [], members } = validateGroup(await readJsonFile(join(dir, file)));
+      const seatTools = members.flatMap(member => member.disabled === true ? [] : member.tools ?? []);
+      consumers.push({ ref: "template:" + id, kindLabel: "项目组模板", name, layers: [toolLayer(name, [...sharedTools, ...seatTools])] });
+    } catch {
+      complete = false;
+    }
+  }
+  return { consumers, complete };
 }
 
 function countTools(tools: ResolveResult["tools"]) {
@@ -144,13 +171,13 @@ export class ConsumersDirectory {
   }
 
   async findUsers(ref: ToolRef): Promise<ConsumerFindResult> {
-    const [{ complete, consumers }, { resources, errors }] = await Promise.all([
-      this.localConsumers(), readCatalog(this.home, ["combination"]),
+    const [{ complete, consumers }, { resources, errors }, templates] = await Promise.all([
+      this.localConsumers(), readCatalog(this.home, ["combination"]), readTemplateConsumers(this.home),
     ]);
     const combinations = new Map(resources.flatMap(resource => resource.kind === "combination" ? [[resource.id, resource.items] as const] : []));
-    const users = consumers.filter(consumer => usesTool(consumer.layers, ref, combinations))
+    const users = [...consumers, ...templates.consumers].filter(consumer => usesTool(consumer.layers, ref, combinations))
       .map(({ kindLabel: label, name, ref }) => ({ label, name, ref }));
-    return { complete: complete && !errors.length, users };
+    return { complete: complete && !errors.length && templates.complete, users };
   }
 
   async listTargets(): Promise<ConsumerTargetsResult> {

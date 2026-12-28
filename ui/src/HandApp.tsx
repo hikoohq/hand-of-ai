@@ -536,10 +536,13 @@ function HandAppInner() {
       const currentKind = KIND_FOR_TAB[tabRef.current];
       const executeJump = () => {
         if (navSeq !== navSeqRef.current) return;
+        const sameSelection = selectedRef.current[sel.kind] === sel.id;
         setMarketOpenKind("none");
         setKindSelection(sel.kind, sel.id);
         setFocusRequestByKind((prev) => ({ ...prev, [sel.kind]: prev[sel.kind] + 1 }));
         setTab(targetTab);
+        if (sameSelection) setDetailRefreshTick((n) => n + 1);
+        void loadResources({ keepDetail: false, nextSelected: sel });
       };
       const guardTargetThenJump = () => {
         if (navSeq !== navSeqRef.current) return;
@@ -569,7 +572,7 @@ function HandAppInner() {
       if (leavingResource) guardCurrentTabDirty(guardTargetThenJump);
       else guardTargetThenJump();
     },
-    [guardCurrentTabDirty, requestConfirm, setKindSelection, setMarketOpenKind, setTab],
+    [guardCurrentTabDirty, loadResources, requestConfirm, setKindSelection, setMarketOpenKind, setTab],
   );
 
   useUiEvent<{ itemId?: string; tab?: string }>("shell.focus", (focus) => {

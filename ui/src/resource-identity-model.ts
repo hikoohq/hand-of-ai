@@ -260,6 +260,7 @@ export function resolveSavedTargetId(serverTargetId: unknown, fallbackTargetId: 
 export function buildSkillUpdatePayload(params: {
   entityId: string;
   snap: SkillPageDraft;
+  includeUserTags?: boolean;
 }): Record<string, unknown> {
   const trimmedName = params.snap.name.trim();
   return {
@@ -269,7 +270,7 @@ export function buildSkillUpdatePayload(params: {
     ...(trimmedName ? { name: trimmedName } : {}),
     targetId: resolveEditedTargetId(params.snap.targetId, params.entityId),
     content: params.snap.content,
-    userTags: [...params.snap.userTags],
+    ...(params.includeUserTags !== false ? { userTags: [...params.snap.userTags] } : {}),
   };
 }
 
