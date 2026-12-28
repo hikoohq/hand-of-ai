@@ -635,3 +635,143 @@ body {
   display: block;
   margin-top: 8px;
 }
+
+/* W7-17 Inline SKILL.md conflict diff & merge card */
+.hand-skill-conflict-card {
+  display: grid;
+  gap: 10px;
+  padding: 12px 14px;
+  border-radius: var(--sp-radius-md);
+  border: 1px solid color-mix(in srgb, var(--sp-tone-waiting) 44%, var(--sp-line-strong));
+  background: color-mix(in srgb, var(--sp-tone-waiting-soft) 55%, var(--sp-paper-raised));
+  min-width: 0;
+}
+
+.hand-skill-conflict-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  min-width: 0;
+}
+
+.hand-skill-conflict-title {
+  margin: 0;
+  font-size: var(--sp-text-body);
+  font-weight: 600;
+  color: var(--sp-ink);
+}
+
+.hand-skill-conflict-desc {
+  margin: 0;
+  font-size: var(--sp-text-meta);
+  line-height: 1.5;
+  color: var(--sp-ink-2);
+}
+
+.hand-skill-conflict-stats {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-variant-numeric: tabular-nums;
+}
+
+.hand-skill-conflict-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: var(--sp-text-data-tiny);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.hand-skill-conflict-pill--disk {
+  background: var(--sp-tone-error-soft);
+  color: color-mix(in srgb, var(--sp-tone-error) 76%, var(--sp-ink));
+}
+
+.hand-skill-conflict-pill--draft {
+  background: var(--sp-tone-ok-soft);
+  color: color-mix(in srgb, var(--sp-tone-ok) 74%, var(--sp-ink));
+}
+
+.hand-skill-conflict-pill--equal {
+  background: var(--sp-paper-deep);
+  color: var(--sp-ink-2);
+}
+
+:root[data-sp-theme="night"] .hand-skill-conflict-pill--disk {
+  color: color-mix(in srgb, var(--sp-tone-error) 88%, var(--sp-ink));
+}
+
+:root[data-sp-theme="night"] .hand-skill-conflict-pill--draft {
+  color: color-mix(in srgb, var(--sp-tone-ok) 86%, var(--sp-ink));
+}
+
+.hand-skill-conflict-diff {
+  margin: 0;
+  max-height: 240px;
+  overflow: auto;
+  border-radius: var(--sp-radius-sm);
+  border: 1px solid var(--sp-line-strong);
+  background: var(--sp-paper);
+  font-family: var(--sp-mono);
+  font-size: var(--sp-text-code, 12px);
+  line-height: 1.5;
+}
+
+.hand-skill-conflict-line {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 1px 10px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: var(--sp-ink-2);
+}
+
+.hand-skill-conflict-line--disk {
+  background: color-mix(in srgb, var(--sp-tone-error-soft) 68%, var(--sp-paper));
+  color: var(--sp-ink);
+}
+
+.hand-skill-conflict-line--draft {
+  background: color-mix(in srgb, var(--sp-tone-ok-soft) 62%, var(--sp-paper));
+  color: var(--sp-ink);
+}
+
+.hand-skill-conflict-gutter {
+  flex: none;
+  width: 1ch;
+  user-select: none;
+  font-weight: 700;
+  color: var(--sp-ink-2);
+}
+
+.hand-skill-conflict-line--disk .hand-skill-conflict-gutter {
+  color: color-mix(in srgb, var(--sp-tone-error) 82%, var(--sp-ink));
+}
+
+.hand-skill-conflict-line--draft .hand-skill-conflict-gutter {
+  color: color-mix(in srgb, var(--sp-tone-ok) 80%, var(--sp-ink));
+}
+
+.hand-skill-conflict-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+@media (max-width: 640px) {
+  .hand-skill-conflict-actions {
+    justify-content: stretch;
+  }
+  .hand-skill-conflict-actions > button {
+    flex: 1 1 auto;
+  }
+}

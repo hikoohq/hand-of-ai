@@ -439,6 +439,7 @@ export class OpenLibrary {
       tags: userTags.map((name) => ({ id: name, name })),
       entryFile: "SKILL.md",
       content,
+      contentRevision: configDigest(content),
       warnings: r.warnings,
     };
   }
@@ -451,6 +452,12 @@ export class OpenLibrary {
     const requestedId = p.id ?? p.targetId;
     if (requestedId !== undefined) assertWritable(checkId(requestedId));
     const prior = replace ? await readResource(this.home, "skill", checkId(p.id)) as Skill : undefined;
+    if (prior && p.expectedContentRevision !== undefined) {
+      const content = await skillContent(prior);
+      const contentRevision = configDigest(content);
+      if (p.expectedContentRevision !== contentRevision)
+        throw conflict("Skill 正文已更改，请核对当前内容。", { code: "SKILL_CONTENT_CONFLICT", id: prior.id, content, contentRevision });
+    }
     const description = optionalDescription(p.description);
     let source: { directory: string } | { files: Record<string, string> }, name: string;
     let imported: Skill | undefined;
@@ -512,9 +519,12 @@ export class OpenLibrary {
         throw error;
       });
     } : undefined;
-    return prior && "files" in source && p.files === undefined
-      ? putSkillEdits(this.home, prior, metadata, source.files, prepareStage)
-      : putSkill(this.home, id, source, metadata, replace, prepareStage);
+    const saved = prior && "files" in source && p.files === undefined
+      ? await putSkillEdits(this.home, prior, metadata, source.files, prepareStage)
+      : await putSkill(this.home, id, source, metadata, replace, prepareStage);
+    if (!prior) return saved;
+    const content = "files" in source ? source.files["SKILL.md"] : await skillContent(saved);
+    return { ...saved, contentRevision: configDigest(content) };
   }
   async readMcp(id: unknown): Promise<Mcp> {
     return (await readResource(this.home, "mcp", checkId(id))) as Mcp;

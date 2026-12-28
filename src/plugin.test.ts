@@ -1,4 +1,6 @@
 import { test, type TestContext } from "node:test";
+import { fromJsonRpcError, toJsonRpcError } from "@hikoo-core/ai-law-contracts";
+import { configDigest } from "@hikoo-core/ai-scroll-spec";
 import { strict as assert } from "node:assert";
 import { promises as fs, realpathSync } from "node:fs";
 import { lstat, mkdir, mkdtemp, readdir, readFile, readlink, realpath, rm, symlink, unlink, writeFile } from "node:fs/promises";
@@ -564,6 +566,42 @@ test("Skill import resolves a symlinked parent and rejects links outside the rea
   await symlink(realpathSync(outside), join(source, "references"), "junction");
   await assert.rejects(importSkill("escaped"), { code: "INVALID_ARGUMENT" });
   await assert.rejects(lstat(join(home, "skills", "escaped")), { code: "ENOENT" });
+});
+
+test("Skill content revision rejects a stale draft after a market update without touching files or tags", async t => {
+  const { home, methods, ui, tagWrites } = await setup(t);
+  const id = "review", market = { callerKind: "plugin", callerId: "hikoo.market", callerPrivileges: ["market"] } as const;
+  const file = (content: string) => ({ contentBase64: Buffer.from(content).toString("base64"), mode: "100644" });
+  const body = "---\nname: Review\ndescription: Review notes\n---\n";
+  const apply = (version: string, expectedRevision: string | null) => methods["market.skills.apply"]({
+    id, expectedRevision, document: { files: { "SKILL.md": file(body + version), "guide.txt": file(version) } },
+  }, market) as Promise<{ revision: string }>;
+  const get = () => ui<{ contentRevision: string; content: string; userTags: string[] }>("skills.get", { id });
+  const first = await apply("v1", null);
+  await ui("skills.save", { id, userTags: ["mine"] });
+  const draft = await get();
+  await apply("v2", first.revision);
+  const before = tagWrites.length;
+  const content = body + "v2", contentRevision = configDigest(content);
+  for (const method of ["skills.update", "skills.save"]) {
+    const error = await ui(method, { id, content: body + "local", expectedContentRevision: configDigest(draft.content),
+      userTags: ["stale"] }).then(() => undefined, e => fromJsonRpcError(toJsonRpcError(e)));
+    const current = await get();
+    assert.deepEqual([current.content, current.userTags, tagWrites.length], [content, ["mine"], before]);
+    assert.equal(error?.code, "CONFLICT");
+    assert.deepEqual(error?.details, { code: "SKILL_CONTENT_CONFLICT", id, content, contentRevision });
+    assert.equal(current.contentRevision, contentRevision);
+  }
+  assert.equal(await readFile(join(home, "skills", id, "guide.txt"), "utf8"), "v2");
+  assert.equal(draft.contentRevision, configDigest(draft.content));
+  const saved = await ui<{ contentRevision: string }>("skills.save", { id, content: "merged", expectedContentRevision: contentRevision });
+  const merged = await get();
+  assert.match(merged.content, /^---\n[\s\S]*\n---\nmerged$/);
+  assert.equal(saved.contentRevision, configDigest(merged.content));
+  await writeFile(join(home, "skills", id, "guide.txt"), "extra");
+  const again = await ui<{ contentRevision: string }>("skills.update", { id, content: "next", expectedContentRevision: saved.contentRevision });
+  assert.equal(again.contentRevision, configDigest((await get()).content));
+  assert.equal(await readFile(join(home, "skills", id, "guide.txt"), "utf8"), "extra");
 });
 
 test("Market Skill updates preserve nested private sidecars", async t => {

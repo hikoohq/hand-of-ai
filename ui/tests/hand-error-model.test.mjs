@@ -5,7 +5,11 @@ import { i18n, slugifyHikooId, validateHikooIdInput } from "@hikoo-core/ai-weave
 import { build } from "esbuild";
 
 const { outputFiles } = await build({
-  entryPoints: [fileURLToPath(new URL("../src/hand-types.ts", import.meta.url))],
+  stdin: {
+    resolveDir: fileURLToPath(new URL("../src", import.meta.url)),
+    loader: "ts",
+    contents: `export * from "./hand-types.ts"; export * from "./skill-content-diff.ts";`,
+  },
   bundle: true,
   format: "esm",
   platform: "node",
@@ -20,7 +24,17 @@ const { outputFiles } = await build({
   }],
 });
 const handModelUrl = `data:text/javascript;base64,${Buffer.from(outputFiles[0].text).toString("base64")}`;
-const { errorText, credentialKeys, mcpUrlErrorMessage } = await import(handModelUrl);
+const {
+  errorText,
+  credentialKeys,
+  mcpUrlErrorMessage,
+  parseSkillContentConflict,
+  computeSkillContentDiff,
+  createSkillEditBase,
+  syncSkillEditBaseOnServerData,
+  adoptSkillConflictDiskContent,
+  resolveEffectiveSkillServerContent,
+} = await import(handModelUrl);
 
 test("Hand explains save conflicts and invalid working directories in the selected language", (t) => {
   const initialLocale = i18n.get();
@@ -138,4 +152,68 @@ test("mcpUrlErrorMessage accepts valid HTTP(S) URLs and explains all invalid cas
   assert.match(mcpUrlErrorMessage("ws://example.com/mcp") ?? "", /start with http:\/\/ or https:\/\//i);
   assert.match(mcpUrlErrorMessage("https://user:pass@example.com/mcp") ?? "", /Do not embed credentials/i);
   assert.match(mcpUrlErrorMessage("https://example.com:99999/mcp") ?? "", /Enter a valid endpoint URL/i);
+});
+
+test("W7-17: parses SKILL_CONTENT_CONFLICT details, localizes message, and computes normalized line diffs", (t) => {
+  const prev = i18n.get();
+  t.after(() => i18n.set(prev));
+  const conflictErr = {
+    code: "CONFLICT",
+    details: { code: "SKILL_CONTENT_CONFLICT", id: "review-skill", content: "# Title\nmarket v2", contentRevision: "rev-2" },
+  };
+  assert.deepEqual(parseSkillContentConflict(conflictErr), {
+    id: "review-skill",
+    content: "# Title\nmarket v2",
+    contentRevision: "rev-2",
+  });
+  assert.equal(parseSkillContentConflict(new Error("other")), null);
+
+  i18n.set("zh-CN");
+  assert.match(errorText(conflictErr), /SKILL\.md.*草稿/);
+  i18n.set("en");
+  assert.match(errorText(conflictErr), /SKILL\.md.*draft/i);
+  assert.doesNotMatch(errorText(conflictErr), /[\u4e00-\u9fff]/);
+
+  const diff = computeSkillContentDiff("# Title\nmarket v2\nshared", "# Title\nlocal rule\nshared");
+  assert.equal(diff.equal, false);
+  assert.equal(diff.diskOnlyCount, 1);
+  assert.equal(diff.draftOnlyCount, 1);
+  assert.equal(computeSkillContentDiff("a\r\nb", "a\nb").equal, true);
+
+  // M1 path 1: undoing A -> X -> A while disk is B/revB must NOT advance editBase to revB
+  const baseA = createSkillEditBase("review-skill", "rev-a", "A");
+  const afterUndo = syncSkillEditBaseOnServerData(baseA, {
+    entityId: "review-skill",
+    dataRevision: "rev-b",
+    dataContent: "B",
+    draftContent: "A",
+    hasConflict: false,
+  });
+  assert.equal(afterUndo.revision, "rev-a");
+  assert.equal(afterUndo.content, "A");
+
+  // M1 path 2: adopting disk B/revB must NOT let stale A/revA detail read-back pull editBase or server content backwards
+  const adoptedB = adoptSkillConflictDiskContent(baseA, { id: "review-skill", content: "B", contentRevision: "rev-b" }, "rev-a");
+  assert.equal(adoptedB.revision, "rev-b");
+  assert.equal(
+    resolveEffectiveSkillServerContent(adoptedB, { id: "review-skill", content: "A", contentRevision: "rev-a" }),
+    "B",
+  );
+  const afterStaleRead = syncSkillEditBaseOnServerData(adoptedB, {
+    entityId: "review-skill",
+    dataRevision: "rev-a",
+    dataContent: "A",
+    draftContent: "B2",
+    hasConflict: false,
+  });
+  assert.equal(afterStaleRead.revision, "rev-b");
+  // Clean draft actually adopting a fresh revision advances editBase
+  const syncedC = syncSkillEditBaseOnServerData(adoptedB, {
+    entityId: "review-skill",
+    dataRevision: "rev-c",
+    dataContent: "C",
+    draftContent: "C",
+    hasConflict: false,
+  });
+  assert.equal(syncedC.revision, "rev-c");
 });
