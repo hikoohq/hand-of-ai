@@ -757,7 +757,14 @@ export class OpenLibrary {
         return { kind: kind(r.collection), id: checkId(r.id), version: r.version };
       }),
     };
-    parseJson("combination", id, { specVersion: "1", ...prior?.document, ...patch });
+    const parsed = parseJson("combination", id, { specVersion: "1", ...prior?.document, ...patch }) as Combination;
+    const { resources } = await readCatalog(this.home, ["skill", "mcp"]);
+    const collision = resolveTools(resources, parsed.items).issues.find(issue => issue.code === "TOOL_CONFLICT");
+    if (collision) {
+      const { target, sources } = collision.details;
+      throw invalidArgument(`工具目标 ${target} 存在内容冲突（来源：${sources}），请调整组合。`,
+        { code: "TOOL_CONFLICT", target, sources });
+    }
     const userTags = p.userTags === undefined ? undefined : normalizeUserTags(p.userTags);
     await writeResource(this.home, "combination", id, patch);
     try {

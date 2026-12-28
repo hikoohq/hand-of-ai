@@ -171,13 +171,21 @@ export class ConsumersDirectory {
   }
 
   async findUsers(ref: ToolRef): Promise<ConsumerFindResult> {
+    const { users, complete } = await this.toolUsage(ref);
+    return { users, complete };
+  }
+
+  async toolUsage(ref: ToolRef) {
     const [{ complete, consumers }, { resources, errors }, templates] = await Promise.all([
       this.localConsumers(), readCatalog(this.home, ["combination"]), readTemplateConsumers(this.home),
     ]);
     const combinations = new Map(resources.flatMap(resource => resource.kind === "combination" ? [[resource.id, resource.items] as const] : []));
     const users = [...consumers, ...templates.consumers].filter(consumer => usesTool(consumer.layers, ref, combinations))
       .map(({ kindLabel: label, name, ref }) => ({ label, name, ref }));
-    return { complete: complete && !errors.length && templates.complete, users };
+    const parents = resources.flatMap(item => item.kind === "combination" &&
+      item.items.some(child => child.id === ref.id && collections[child.kind] === ref.collection)
+      ? [{ id: item.id, name: item.name }] : []);
+    return { complete: complete && !errors.length && templates.complete, users, combinations: parents };
   }
 
   async listTargets(): Promise<ConsumerTargetsResult> {

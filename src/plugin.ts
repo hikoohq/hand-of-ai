@@ -143,6 +143,14 @@ export function createHandOfAiPlugin(): PluginModule {
       });
     }
     const consumers = new ConsumersDirectory(lib.home, (layers, resources) => lib.resolve(layers, resources));
+    const uninstallTool = (kind: "skill" | "mcp", id: string) => lib.updateCatalog(async () => {
+      if ((await lib.marketExists(kind, [id])).exists[id]) {
+        const usage = await consumers.toolUsage({ collection: kind === "skill" ? COLLECTIONS.SKILLS : COLLECTIONS.MCP, id });
+        if (usage.users.length || usage.combinations.length)
+          throw failedPrecondition("该工具仍在使用中，请先解除引用。", { code: "TOOL_IN_USE", kind, id, ...usage });
+      }
+      return lib.remove(kind, id, { archiveSkill: kind === "skill" });
+    });
     const callCore = <T = unknown>(method: string, params: Record<string, unknown>) =>
       context.host.callCapability<T>("hikoo.core", method, params, { pluginId: "vortex.core" });
 
@@ -356,7 +364,7 @@ export function createHandOfAiPlugin(): PluginModule {
           access: marketWriteAccess, serialize: true, input: marketSkillApply, handler: p => lib.updateCatalog(() => lib.marketApplySkill(p)),
         }),
         "market.skills.delete": rpcMethod({
-          access: marketWriteAccess, serialize: true, input: marketId, handler: ({ id }) => lib.updateCatalog(() => lib.remove("skill", id, { archiveSkill: true })),
+          access: marketWriteAccess, serialize: true, input: marketId, handler: ({ id }) => uninstallTool("skill", id),
         }),
         "market.mcps.exists": rpcMethod({
           access: marketExportAccess, input: marketIds, handler: ({ ids }) => lib.marketExists("mcp", ids),
@@ -368,7 +376,7 @@ export function createHandOfAiPlugin(): PluginModule {
           access: marketWriteAccess, serialize: true, input: marketMcpApply, handler: p => lib.updateCatalog(() => lib.marketApplyMcp(p)),
         }),
         "market.mcp.delete": rpcMethod({
-          access: marketWriteAccess, serialize: true, input: marketId, handler: ({ id }) => lib.updateCatalog(() => lib.remove("mcp", id)),
+          access: marketWriteAccess, serialize: true, input: marketId, handler: ({ id }) => uninstallTool("mcp", id),
         }),
       }),
     };

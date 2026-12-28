@@ -279,6 +279,17 @@ test("Skills, MCPs and combinations support CRUD, tags and resolution", async (t
   assert.deepEqual(calls, [{ method: "harnesses.unlinkNativeAsset", params: { kind: "mcp", id: mcp.id } }]);
 });
 
+test("W18-D4-01 combination save rejects a divergent Skill target before writing", async t => {
+  const { ui, methods } = await setup(t);
+  const items = ["first", "same", "other"].map(id => ({ collection: COLLECTIONS.SKILLS, id }));
+  for (const { id } of items) await ui("skills.import", { id, name: "Review", targetId: "shared", content: id === "other" ? "B" : "A" });
+  const { id, revision } = await ui<{ id: string; revision: string }>("combinations.save", { name: "Kit", items: items.slice(0, 2) });
+  await assert.rejects(ui("combinations.save", { id, name: "Kit", items: [items[0], items[2]] }), {
+    code: "INVALID_ARGUMENT", details: { code: "TOOL_CONFLICT", target: "skill:shared", sources: ["skill:first", "skill:other"] },
+  });
+  assert.equal((await methods["tooling.combinations.get"]({ id }, externalPlugin) as { revision: string }).revision, revision);
+});
+
 test("inline tooling accepts only Core, updates existing Skill and combination, and checks revision", async t => {
   const { ui, methods } = await setup(t);
   const get = async <T>(params: Params) => await methods["core.tool.get"](params, coreCaller) as T;
@@ -869,6 +880,21 @@ test("Market Skill uninstall archives private files and retains the active Skill
   assert.equal(await methods["market.skills.delete"]({ id: "linked" }, market), true);
   await assert.rejects(lstat(linked), { code: "ENOENT" });
   assert.equal(await readFile(join(saved, sidecar), "utf8"), note);
+});
+
+test("W18-D4-04 market uninstall requires releasing known tool users and unmounted combinations", async t => {
+  const { home, ui, methods } = await setup(t);
+  const tool = { kind: "skill", id: "read" }, market = { callerKind: "plugin", callerId: "hikoo.market", callerPrivileges: ["market"] } as const;
+  const remove = async () => methods["market.skills.delete"]({ id: tool.id }, market);
+  await ui("skills.import", { targetId: tool.id, name: "Read", content: "# Read" });
+  await writeResource(home, "identity", "writer", { name: "Writer", harness: "local", tools: [tool] });
+  await writeResource(home, "combination", "kit", { name: "Kit", items: [tool] });
+  await writeResource(home, "workspace", "gone", { name: "Gone", rootPath: join(home, "gone"), repos: [] });
+  await assert.rejects(remove(), { code: "FAILED_PRECONDITION", details: { code: "TOOL_IN_USE", ...tool, complete: false,
+    users: [{ ref: "identity:writer", label: "身份", name: "Writer" }], combinations: [{ id: "kit", name: "Kit" }] } });
+  await removeResource(home, "identity", "writer");
+  await removeResource(home, "combination", "kit");
+  assert.equal(await remove(), true);
 });
 
 test("Consumers include enabled local seats and expand combinations", async (t) => {
