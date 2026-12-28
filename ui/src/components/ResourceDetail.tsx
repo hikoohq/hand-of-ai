@@ -2060,9 +2060,10 @@ function ComboDetailView(props: ResourceDetailProps & { data: CombinationRecord;
     } catch (err) {
       const msg = errorText(err);
       setSaveError(msg);
-      toast.push({ tone: "error", text: msg });
       if ((err as { details?: { code?: string } } | null)?.details?.code === "TOOL_CONFLICT") {
         setSubTab("basic");
+      } else {
+        toast.push({ tone: "error", text: msg });
       }
     } finally {
       setSaving(false);

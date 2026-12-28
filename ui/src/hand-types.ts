@@ -85,38 +85,6 @@ export function handErrorOverrides(): VortexErrorOverrides {
     },
     COMBINATION_CONFLICT: () =>
       t("hand.err.combinationConflict", "组合没能保存，因为它在别处刚被修改过。请刷新并核对最新内容后再保存。"),
-    TOOL_CONFLICT: (e) => {
-      const rawTarget = typeof e?.details?.target === "string" ? e.details.target.trim() : "";
-      const target = rawTarget.startsWith("skill:")
-        ? t("hand.err.skillTarget", "Skill「{id}」", { id: rawTarget.slice("skill:".length) })
-        : rawTarget.startsWith("mcp:")
-          ? t("hand.err.mcpTarget", "MCP「{id}」", { id: rawTarget.slice("mcp:".length) })
-          : rawTarget;
-      const rawSources = e?.details?.sources;
-      const sources = Array.isArray(rawSources)
-        ? rawSources.filter((s): s is string => typeof s === "string" && s.trim().length > 0).map((s) => s.trim())
-        : typeof rawSources === "string" && rawSources.trim()
-          ? rawSources.split(/[,，、]+/).map((s) => s.trim()).filter(Boolean)
-          : [];
-      if (target && sources.length > 0) {
-        return t(
-          "hand.err.toolConflictNamed",
-          "组合没能保存：{sources} 共用同一工具标识 {target} 且内容不同。请取消勾选其中一项或修改目标标识后再保存。",
-          { target, sources: sources.join(t("hand.err.listSep", "、")) },
-        );
-      }
-      if (target) {
-        return t(
-          "hand.err.toolConflictTarget",
-          "组合没能保存：工具标识 {target} 存在多个内容不同的冲突项。请取消勾选其中一项或修改目标标识后再保存。",
-          { target },
-        );
-      }
-      return t(
-        "hand.err.toolConflict",
-        "组合没能保存：所选工具中存在共用同一工具标识且内容不同的冲突项。请取消勾选其中一项或修改目标标识后再保存。",
-      );
-    },
     SKILL_CONTENT_CONFLICT: () =>
       t("hand.err.skillContentConflict", "SKILL.md 磁盘正文已被更新，已保留你的草稿。请核对下方差异后合并保存或采用最新版。"),
     UNRECOGNIZED_MCP_CREDENTIAL_KEY: () =>
