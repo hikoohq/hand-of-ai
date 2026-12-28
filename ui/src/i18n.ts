@@ -478,21 +478,6 @@ const HAND_MESSAGES: MessageBundle = {
   "hand.err.mcpIdExists": { "zh-CN": "MCP 没能保存，该 ID 已经被占用了。请换一个 ID，或回到列表编辑原有的这一项。", en: "MCP save failed because the ID is already in use. Choose another ID or edit the existing MCP." },
   "hand.err.mcpIdExistsNamed": { "zh-CN": "MCP 没能保存，ID「{id}」已经被占用了。请换一个 ID，或回到列表编辑原有的这一项。", en: "MCP save failed because ID \"{id}\" is already in use. Choose another ID or edit the existing MCP." },
   "hand.err.combinationConflict": { "zh-CN": "组合没能保存，因为它在别处刚被修改过。请刷新并核对最新内容后再保存。", en: "The combination changed elsewhere. Refresh and review the latest changes before saving." },
-  "hand.err.toolConflictNamed": {
-    "zh-CN": "组合没能保存：{sources} 共用同一工具标识 {target} 且内容不同。请取消勾选其中一项或修改目标标识后再保存。",
-    en: "Could not save combination: {sources} share target {target} with different contents. Uncheck one of them or change its target ID, then save again.",
-  },
-  "hand.err.listSep": { "zh-CN": "、", en: ", " },
-  "hand.err.skillTarget": { "zh-CN": "Skill「{id}」", en: 'Skill "{id}"' },
-  "hand.err.mcpTarget": { "zh-CN": "MCP「{id}」", en: 'MCP "{id}"' },
-  "hand.err.toolConflictTarget": {
-    "zh-CN": "组合没能保存：工具标识 {target} 存在多个内容不同的冲突项。请取消勾选其中一项或修改目标标识后再保存。",
-    en: "Could not save combination: multiple tools with different contents share target {target}. Uncheck one of them or change its target ID, then save again.",
-  },
-  "hand.err.toolConflict": {
-    "zh-CN": "组合没能保存：所选工具中存在共用同一工具标识且内容不同的冲突项。请取消勾选其中一项或修改目标标识后再保存。",
-    en: "Could not save combination: selected tools share the same target ID with different contents. Uncheck one of them or change its target ID, then save again.",
-  },
   "hand.err.unrecognizedCredKey": { "zh-CN": "密钥名称未在当前 MCP 配置中声明，请核对名称拼写后再保存。", en: "The MCP configuration does not declare this credential key. Check the spelling before saving." },
   "hand.err.skillSymlinkEscape": { "zh-CN": "Skill 导入失败，目录中存在指向外部的快捷方式/软链接。请移除该软链接，或把真实文件放进目录后重试。", en: "Skill import failed because a file links outside the Skill directory. Remove the link and retry." },
   "hand.err.skillSymlinkEscapeNamed": { "zh-CN": "Skill 导入失败，文件「{name}」链接到了 Skill 目录之外。请移除该快捷方式/软链接，或把真实文件放进目录后重试。", en: "Skill import failed because \"{name}\" links outside the Skill directory. Remove the link and retry." },
