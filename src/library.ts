@@ -457,7 +457,8 @@ export class OpenLibrary {
     const requestedId = p.id ?? p.targetId;
     if (requestedId !== undefined) assertWritable(checkId(requestedId));
     const prior = replace ? await readResource(this.home, "skill", checkId(p.id)) as Skill : undefined;
-    if (prior && p.expectedContentRevision !== undefined) {
+    const metadataOnly = prior && p.kind === "skill" && p.content === undefined && p.files === undefined;
+    if (prior && !metadataOnly && p.expectedContentRevision !== undefined) {
       const content = await skillContent(prior);
       const contentRevision = configDigest(content);
       if (p.expectedContentRevision !== contentRevision)
@@ -473,7 +474,7 @@ export class OpenLibrary {
       source = { directory: dir };
     } else {
       name = typeof p.name === "string" && p.name ? p.name : prior?.name ?? "skill";
-      let files = p.files as Record<string, string> | undefined;
+      let files = metadataOnly ? {} : p.files as Record<string, string> | undefined;
       if (!files) {
         const rawContent = string(p.content, "SKILL.md");
         const content = rawContent.startsWith("\uFEFF") ? rawContent.slice(1) : rawContent;
@@ -528,7 +529,7 @@ export class OpenLibrary {
       ? await putSkillEdits(this.home, prior, metadata, source.files, prepareStage)
       : await putSkill(this.home, id, source, metadata, replace, prepareStage);
     if (!prior) return saved;
-    const content = "files" in source ? source.files["SKILL.md"] : await skillContent(saved);
+    const content = "files" in source && !metadataOnly ? source.files["SKILL.md"] : await skillContent(saved);
     return { ...saved, contentRevision: configDigest(content) };
   }
   async readMcp(id: unknown): Promise<Mcp> {

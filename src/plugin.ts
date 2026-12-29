@@ -118,7 +118,8 @@ const comboSaveSchema = z.object({
 const inlineToolGetSchema = idOnlySchema.extend({ kind: z.enum(["skill", "mcp", "combination"]) }).strict();
 const inlineToolSaveSchema = z.discriminatedUnion("kind", [
   skillSaveSchema.pick({ name: true, description: true, userTags: true }).extend({
-    kind: z.literal("skill"), id: hikooIdSchema, content: nonEmptyStringSchema,
+    kind: z.literal("skill"), id: hikooIdSchema, content: nonEmptyStringSchema.optional(),
+    expectedContentRevision: nonEmptyStringSchema.optional(),
   }).strict(),
   mcpSaveSchema.omit({ targetId: true }).extend({ kind: z.literal("mcp"), id: hikooIdSchema }).strict(),
   comboSaveSchema.extend({
