@@ -62,7 +62,7 @@ async function preserveLocalSkillFiles(root: string, stage: string, preserve: (n
     } catch (error) {
       const code = (error as NodeJS.ErrnoException).code;
       if (code === "ENOTDIR" || code === "EEXIST")
-        throw failedPrecondition("新版 Skill 的文件与本地文件所在目录冲突，已取消更新。请先迁移该目录中的本地文件。", { directory: dirname(name) });
+        throw failedPrecondition("目标路径已是文件，无法保留目录中的本地文件。请先迁移这些文件。", { directory: dirname(name) });
       throw error;
     }
     if (linkTarget) {

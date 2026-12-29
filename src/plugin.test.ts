@@ -636,9 +636,10 @@ test("Market Skill updates preserve nested private sidecars", async t => {
   const sidecar = "references/.hikoo-skill.json", local = '{"note":"local"}';
   await ui("skills.import", { id, files: { "SKILL.md": "---\nname: Review\ndescription: Review notes\n---\n", [sidecar]: local } });
   const { revision, document } = await methods["market.skills.export"]({ id }, market) as { revision: string; document: { files: Params } };
-  const env = join(home, "skills", id, "references", ".env.local");
+  const config = join(home, "skills", id, "config"), env = join(config, ".env.local");
+  await mkdir(config);
   await writeFile(env, "LOCAL=keep");
-  const files = { ...document.files, references: { contentBase64: "YQ==", mode: "100644" } };
+  const files = { ...document.files, config: { contentBase64: "YQ==", mode: "100644" } };
   await assert.rejects(async () => methods["market.skills.apply"]({ id, document: { files }, expectedRevision: revision }, market),
     { code: "FAILED_PRECONDITION", message: /本地文件/ });
   assert.equal(await readFile(env, "utf8"), "LOCAL=keep");
