@@ -54,13 +54,17 @@ async function preserveLocalSkillFiles(root: string, stage: string, preserve: (n
   const gitEntries: string[] = [];
   async function copy(name: string, linkTarget?: string) {
     const from = join(root, name), to = join(stage, name);
-    const staged = await lstat(to).then(() => true, (error: NodeJS.ErrnoException) => {
-      if (error.code === "ENOENT") return false;
-      if (error.code === "ENOTDIR") return true;
+    try {
+      if (await lstat(to).catch((error: NodeJS.ErrnoException) => {
+        if (error.code !== "ENOENT") throw error;
+      })) return;
+      await mkdir(dirname(to), { recursive: true, mode: 0o700 });
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code === "ENOTDIR" || code === "EEXIST")
+        throw failedPrecondition("新版 Skill 的文件与本地文件所在目录冲突，已取消更新。请先迁移该目录中的本地文件。", { directory: dirname(name) });
       throw error;
-    });
-    if (staged) return;
-    await mkdir(dirname(to), { recursive: true, mode: 0o700 });
+    }
     if (linkTarget) {
       const type = (await stat(linkTarget)).isDirectory() ? "dir" : "file";
       await symlink(relative(dirname(from), linkTarget), to, type);
