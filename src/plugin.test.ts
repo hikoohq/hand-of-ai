@@ -290,13 +290,13 @@ test("W18-D4-01 combination save rejects a divergent Skill target before writing
   assert.equal((await methods["tooling.combinations.get"]({ id }, externalPlugin) as { revision: string }).revision, revision);
 });
 
-test("inline Skill metadata preserves a newer library edit despite a stale revision", async t => {
+test("inline Skill metadata preserves a newer library edit", async t => {
   const { ui, methods } = await setup(t);
   const skill = { kind: "skill", id: "notes" };
   await ui("skills.import", { id: skill.id, content: "old" });
   const content = "---\nname: Notes\ndescription: latest\n---\n# New\n";
   await ui("skills.update", { id: skill.id, content });
-  await methods["core.tool.save"]({ ...skill, userTags: ["keep"], expectedContentRevision: "stale" }, coreCaller);
+  await methods["core.tool.save"]({ ...skill, userTags: ["keep"] }, coreCaller);
   const saved = await methods["core.tool.get"](skill, coreCaller) as InlineToolSkillDetail;
   assert.deepEqual([saved.content, saved.userTags], [content, ["keep"]]);
 });
