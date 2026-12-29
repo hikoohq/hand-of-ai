@@ -1,3 +1,4 @@
+import { withFakeDom } from "@hikoo-core/ai-weaver-ui/testing/dom";
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -227,24 +228,10 @@ describe("Hand of AI opendata.changed filtering and visibility-gated dirty flush
     mod.__reset();
     mod.__clearEvents();
 
-    const docListeners = new Map();
-    const fakeDocument = {
-      hidden: false,
-      documentElement: { lang: "zh-CN", dataset: {} },
-      addEventListener(type, fn) {
-        if (!docListeners.has(type)) docListeners.set(type, new Set());
-        docListeners.get(type).add(fn);
-      },
-      removeEventListener(type, fn) {
-        docListeners.get(type)?.delete(fn);
-      },
-      querySelector() {
-        return null;
-      },
-    };
-    const prevDocument = globalThis.document;
-    globalThis.document = fakeDocument;
-    try {
+    await withFakeDom(async ({ document: fakeDocument }) => {
+      fakeDocument.hidden = false;
+      fakeDocument.documentElement.lang = "zh-CN";
+      try {
       const calls = [];
       mod.__setBridge({
         invoke: async (method, params) => {
@@ -302,7 +289,7 @@ describe("Hand of AI opendata.changed filtering and visibility-gated dirty flush
       // 5. T3-5: Hide via document.hidden (occluded window) -> relevant change -> 0 RPCs while hidden,
       //    and shell.visibility=true flushes dirty immediately even while document.hidden remains true!
       fakeDocument.hidden = true;
-      for (const fn of docListeners.get("visibilitychange") ?? []) fn();
+      fakeDocument.dispatchEvent({ type: "visibilitychange" });
       mod.__emitEvent("opendata.changed", { kind: "combination" });
       await new Promise((r) => setTimeout(r, 0));
       assert.deepEqual(calls, []);
@@ -314,7 +301,7 @@ describe("Hand of AI opendata.changed filtering and visibility-gated dirty flush
 
       // Returning document.hidden=false after already flushed fires 0 duplicate RPCs.
       fakeDocument.hidden = false;
-      for (const fn of docListeners.get("visibilitychange") ?? []) fn();
+      fakeDocument.dispatchEvent({ type: "visibilitychange" });
       await new Promise((r) => setTimeout(r, 0));
       assert.deepEqual(calls, []);
 
@@ -357,7 +344,7 @@ describe("Hand of AI opendata.changed filtering and visibility-gated dirty flush
       assert.equal(detailTickAfter, detailTickBefore + 1);
     } finally {
       mod.__reset();
-      globalThis.document = prevDocument;
     }
+    });
   });
 });
