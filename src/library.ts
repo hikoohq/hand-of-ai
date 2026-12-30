@@ -473,7 +473,7 @@ export class OpenLibrary {
       source = { directory: dir };
     } else {
       name = typeof p.name === "string" && p.name ? p.name : prior?.name ?? "skill";
-      let files = p.files as Record<string, string> | undefined;
+      let files = prior && p.kind === "skill" && p.content === undefined ? {} : p.files as Record<string, string> | undefined;
       if (!files) {
         const rawContent = string(p.content, "SKILL.md");
         const content = rawContent.startsWith("\uFEFF") ? rawContent.slice(1) : rawContent;
@@ -528,7 +528,7 @@ export class OpenLibrary {
       ? await putSkillEdits(this.home, prior, metadata, source.files, prepareStage)
       : await putSkill(this.home, id, source, metadata, replace, prepareStage);
     if (!prior) return saved;
-    const content = "files" in source ? source.files["SKILL.md"] : await skillContent(saved);
+    const content = ("files" in source ? source.files["SKILL.md"] : undefined) ?? await skillContent(saved);
     return { ...saved, contentRevision: configDigest(content) };
   }
   async readMcp(id: unknown): Promise<Mcp> {
