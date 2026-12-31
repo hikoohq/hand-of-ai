@@ -290,6 +290,26 @@ test("W18-D4-01 combination save rejects a divergent Skill target before writing
   assert.equal((await methods["tooling.combinations.get"]({ id }, externalPlugin) as { revision: string }).revision, revision);
 });
 
+test("inline Skill saves reject a draft made before a library edit", async t => {
+  const { ui, methods } = await setup(t);
+  const skill = { kind: "skill", id: "notes" };
+  const header = "---\nname: Notes\ndescription: Notes\n---\n";
+  await ui("skills.import", { id: skill.id, content: header + "old" });
+  const get = async () => await methods["core.tool.get"](skill, coreCaller) as InlineToolSkillDetail;
+  const save = async (expectedContentRevision?: string) => methods["core.tool.save"]({
+    ...skill, content: header + "draft", ...(expectedContentRevision && { expectedContentRevision }),
+  }, coreCaller);
+  const draft = await get();
+  const content = header + "latest";
+  await ui("skills.update", { id: skill.id, content });
+  await assert.rejects(save(draft.contentRevision), { code: "CONFLICT",
+    details: { code: "SKILL_CONTENT_CONFLICT", id: skill.id, content, contentRevision: configDigest(content) } });
+  const latest = await get();
+  assert.equal(latest.content, content);
+  await save(latest.contentRevision);
+  assert.equal((await get()).content, header + "draft");
+});
+
 test("inline Skill metadata preserves a newer library edit", async t => {
   const { ui, methods } = await setup(t);
   const skill = { kind: "skill", id: "notes" };

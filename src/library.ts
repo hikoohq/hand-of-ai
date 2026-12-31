@@ -392,9 +392,9 @@ export class OpenLibrary {
   }
   async getInlineTool({ kind, id }: InlineToolGetInput): Promise<InlineToolDetail> {
     if (kind === "skill") {
-      const { name, description, targetId, digest, entryFile, content, userTags, warnings, harnessSource } =
+      const { name, description, targetId, digest, entryFile, content, contentRevision, userTags, warnings, harnessSource } =
         await this.getSkill({ id }).catch(missingTool);
-      return { kind, id, name, description, targetId, digest, entryFile, content, userTags, warnings, harnessSource, readOnly: Boolean(harnessSource) };
+      return { kind, id, name, description, targetId, digest, entryFile, content, contentRevision, userTags, warnings, harnessSource, readOnly: Boolean(harnessSource) };
     }
     if (kind === "mcp") {
       const detail = await this.getMcp({ id }).catch(missingTool);
