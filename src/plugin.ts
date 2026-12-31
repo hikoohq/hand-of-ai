@@ -125,7 +125,9 @@ const inlineToolSaveSchema = z.discriminatedUnion("kind", [
     kind: z.literal("combination"), id: hikooIdSchema, expectedRevision: nonEmptyStringSchema,
     items: z.array(idVersionSchema.extend({ kind: z.enum(["skill", "mcp"]) }).strict()),
   }).strict(),
-]);
+]).or(mcpSaveSchema.pick({ name: true, description: true, userTags: true }).extend({
+  kind: z.literal("mcp"), id: hikooIdSchema, metadataOnly: z.literal(true),
+}).strict());
 
 const tagsSaveSchema = z.object({
   collection: resourceCollectionSchema,

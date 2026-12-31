@@ -468,6 +468,20 @@ test("MCP credentials stay in Vault and obsolete keys are deleted", async (t) =>
   assert.deepEqual(resolveResourceUserTags(tagStore, "mcp", failedId), []);
 });
 
+test("a metadata-only identity rename retains the latest shared MCP working directory", async t => {
+  const { ui, methods } = await setup(t);
+  const id = "shared", config = { name: "Local", transport: "stdio", command: "tool", args: ["serve"] };
+  await ui("mcp.save", { ...config, id, create: true, cwd: "~/first" });
+  const get = async () => await methods["core.tool.get"]({ kind: "mcp", id }, coreCaller) as InlineToolMcpDetail;
+  const original = await get();
+  await ui("mcp.save", { ...config, id, cwd: "~/second" });
+  const latest = await get();
+  assert.notEqual(original.cwd, latest.cwd);
+  await methods["core.tool.save"]({ kind: "mcp", id, name: "Renamed", metadataOnly: true }, coreCaller);
+  const saved = await get();
+  assert.deepEqual([saved.name, saved.cwd, saved.command, saved.args], ["Renamed", latest.cwd, config.command, config.args]);
+});
+
 test("W16-M11 Skill and MCP save return the reset target and persist it", async t => {
   const { ui } = await setup(t);
   for (const [kind, fields] of [["skills", { content: "# Review" }],

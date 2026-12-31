@@ -585,8 +585,7 @@ export class OpenLibrary {
   }
   async saveMcp(p: Document & { clearSecretKeys?: string[]; confirmedCombinationIds?: string[] }, updateOnly = false) {
     const name = string(p.name, "name"),
-      id = toId(p.id ?? p.targetId, name),
-      transport = p.transport;
+      id = toId(p.id ?? p.targetId, name);
     const { current, readOnlyNative } = await this.readToolState("mcp", id);
     if (updateOnly && !current) throw notFound("Tool not found.");
     if (readOnlyNative)
@@ -600,6 +599,8 @@ export class OpenLibrary {
     const prior = p.id ? current : undefined;
     const targetId = checkId(p.targetId ?? prior?.targetId ?? id);
     const previous = prior?.config;
+    const metadataOnly = updateOnly && p.metadataOnly === true;
+    const transport = metadataOnly ? previous?.type : p.transport;
     const bindings = (input: unknown, old: Record<string, Binding>) =>
       input === undefined
         ? old
@@ -678,7 +679,7 @@ export class OpenLibrary {
           };
     const fromMarket = prior && marketFields(prior, await readMarketAdoptedIds(this.home)).fromMarket;
     const patch = {
-      ...config,
+      ...(metadataOnly ? {} : config),
       [MARKET_MARKER]: prior?.document[MARKET_MARKER],
       ...privateTagFields,
       tags: fromMarket ? prior.document.tags : undefined,
